@@ -69,17 +69,61 @@ function readVersionAtRef(ref, component) {
   return parseComponentVersionContent(component, content);
 }
 
+function getMarkerFilePath() {
+  const gitPath = tryGit(["rev-parse", "--git-path", "PRE_PUSH_BUMPED_STATE"]);
+  return gitPath ? path.resolve(ROOT_DIR, gitPath) : null;
+}
+
+function readBumpedState(markerFile) {
+  if (!markerFile || !fs.existsSync(markerFile)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(markerFile, "utf8"));
+    if (
+      parsed &&
+      typeof parsed.preBumpSha === "string" &&
+      typeof parsed.bumpedSha === "string" &&
+      typeof parsed.timestamp === "number" &&
+      Date.now() - parsed.timestamp < 30_000
+    ) {
+      return parsed;
+    }
+  } catch {
+    // Ignore malformed marker
+  }
+  try {
+    fs.unlinkSync(markerFile);
+  } catch {
+    // Ignore cleanup error
+  }
+  return null;
+}
+
 function main() {
   if (process.env.SKIP_VERSION_BUMP === "1") {
     process.exit(0);
   }
 
   const remoteName = process.argv[2] || "origin";
+  const remoteUrl = process.argv[3] || remoteName;
   const stdinText = fs.readFileSync(0, "utf8");
   const branchPushes = parsePushRefs(stdinText);
 
   if (branchPushes.length === 0) {
     process.exit(0);
+  }
+
+  const headSha = tryGit(["rev-parse", "HEAD"]);
+  const markerFile = getMarkerFilePath();
+  const bumpedState = readBumpedState(markerFile);
+  if (
+    bumpedState &&
+    headSha === bumpedState.bumpedSha &&
+    branchPushes.some((p) => p.localSha === bumpedState.preBumpSha)
+  ) {
+    console.log(
+      `ℹ️  Skipping superseded pre-bump push to ${remoteUrl} (already pushed ${bumpedState.bumpedSha.slice(0, 8)}).`,
+    );
+    process.exit(1);
   }
 
   const currentBranch = tryGit(["rev-parse", "--abbrev-ref", "HEAD"]);
@@ -198,6 +242,22 @@ function main() {
   }
 
   console.log(`✓ Created signed commit: "${commitMsg}"`);
+
+  const newHeadSha = tryGit(["rev-parse", "HEAD"]);
+  if (markerFile && newHeadSha && branchPushes[0]?.localSha) {
+    try {
+      fs.writeFileSync(
+        markerFile,
+        JSON.stringify({
+          preBumpSha: branchPushes[0].localSha,
+          bumpedSha: newHeadSha,
+          timestamp: Date.now(),
+        }),
+      );
+    } catch {
+      // Non-fatal
+    }
+  }
 
   // Automatically push the updated HEAD so a manual 2nd `git push` is not required.
   const hasUpstream = Boolean(
