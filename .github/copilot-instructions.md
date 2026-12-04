@@ -263,34 +263,34 @@ Important mocking patterns:
 
 ### Version bumping
 
-Version bumping is automated via workflows (see
-`.github/workflows/auto-version-bump.yml`).
+Version bumping is handled locally in `.husky/pre-push` (`scripts/pre-push-bump.js`)
+on a per-component basis (`web`, `mobile`, `backup`) using Conventional Commits
+and the rollover-at-9 rules in `docs/VERSIONING.md`, or manually via:
 
-- Same-repo PRs: workflow handles bump
-- Fork PRs: run bump script manually, then commit versioned artifacts
+```bash
+npm run version:bump -- --component web --type patch
+```
 
-Files that must stay in sync for version bumps:
+Files that stay in sync per component:
 
-- `package.json`
-- `package-lock.json` (or `pnpm-lock.yaml` / `yarn.lock`)
-- `.example.env` (`NEXT_PUBLIC_APP_VERSION`)
-- `public/openapi/openapi.yaml`
+- **Web**: `package.json`, `package-lock.json`, `public/openapi/openapi.yaml`
+- **Mobile**: `mobile/pubspec.yaml`, `mobile/lib/config/app_config.dart`
+- **Backup**: `backup/VERSION`
 
 When updating core dependency versions, update `package.json` and run the
 install command for the chosen package manager.
 
 ### Main workflows
 
-| Workflow                    | Purpose                                |
-| --------------------------- | -------------------------------------- |
-| `test.yml`                  | Web unit coverage + web Playwright E2E |
-| `pipeline.yml`              | Guard + auto-tag on merge to main      |
-| `auto-version-bump.yml`     | PR version bump automation             |
-| `release.yml`               | Signed release build + deploy pipeline |
-| `deploy-egress-proxies.yml` | Deploy CF/AWS proxies                  |
-| `deploy-supabase.yaml`      | Supabase migration deployment          |
-| `provenance.yml`            | Build provenance attestations          |
-| `scorecard.yml`             | OpenSSF scorecard checks               |
+| Workflow          | Purpose                                                         |
+| ----------------- | --------------------------------------------------------------- |
+| `build-guard.yml` | Trivy FS scan + commit signature & Dependabot schema checks     |
+| `test.yml`        | Path-gated Web unit coverage + Playwright E2E                   |
+| `mobile-test.yml` | Path-gated Flutter format, analyze & unit coverage              |
+| `codeql.yml`      | Path-gated CodeQL analysis (JS/TS, GitHub Actions, Android)     |
+| `release.yml`     | Decoupled component builds, Cosign/SLSA signing & GitHub Releases |
+| `deploy.yml`      | Supabase migrations, CF/AWS proxies & Coolify digest deployment |
+| `scorecard.yml`   | OpenSSF Scorecard checks                                        |
 
 Dependabot PRs do not have repository secrets; secret-dependent jobs must stay
 guarded.
@@ -325,10 +325,9 @@ guarded.
 
 ## Where to update versions and references
 
-- Web: update `package.json` and `tsconfig.json` as needed
-- Mobile: update `mobile/pubspec.yaml`
-- OpenAPI: update `public/openapi/openapi.yaml` and run any generation scripts
-  in `scripts/`
+- Web: `npm run version:bump -- --component web --type patch` (updates `package.json`, `package-lock.json`, `public/openapi/openapi.yaml`)
+- Mobile: `npm run version:bump -- --component mobile --type patch` (updates `mobile/pubspec.yaml`, `mobile/lib/config/app_config.dart`)
+- Backup: `npm run version:bump -- --component backup --type patch` (updates `backup/VERSION`)
 
 ---
 

@@ -7,13 +7,13 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 describe("Footer", () => {
-  it("displays the version from NEXT_PUBLIC_APP_VERSION", () => {
-    vi.stubEnv("NEXT_PUBLIC_APP_VERSION", "1.9.2");
+  it("displays the version from APP_VERSION", () => {
+    vi.stubEnv("APP_VERSION", "1.9.2");
     render(<Footer />);
     expect(screen.getByText("v1.9.2")).toBeInTheDocument();
   });
 
-  it("falls back to 'dev' when NEXT_PUBLIC_APP_VERSION is not set", () => {
+  it("falls back to 'dev' when APP_VERSION is not set", () => {
     render(<Footer />);
     expect(screen.getByText("vdev")).toBeInTheDocument();
   });

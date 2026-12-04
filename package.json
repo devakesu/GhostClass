@@ -1,6 +1,6 @@
 {
   "name": "ghostclass",
-  "version": "4.7.2",
+  "version": "4.7.3",
   "private": true,
   "engines": {
     "node": ">=22.12.0",
@@ -30,6 +30,8 @@
     "test:e2e:headed": "playwright test --headed",
     "test:all": "npm run test:coverage && npm run test:e2e",
     "generate:firebase-json": "node scripts/generate-firebase-json.js",
+    "version:bump": "node scripts/bump-version.js",
+    "version:sync": "node scripts/sync-version.js",
     "prepare": "husky"
   },
   "browserslist": [
