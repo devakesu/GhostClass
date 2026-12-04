@@ -141,16 +141,24 @@ function validateAppDomain(appDomain: string, errors: string[]) {
 }
 
 function validateAppConfigCore(errors: string[], warnings: string[]) {
-  if (!process.env.NEXT_PUBLIC_APP_NAME) {
-    errors.push("❌ NEXT_PUBLIC_APP_NAME is required");
-  }
-
-  if (!process.env.NEXT_PUBLIC_APP_VERSION) {
-    errors.push("❌ NEXT_PUBLIC_APP_VERSION is required");
-  }
-
   if (!process.env.MIN_APP_VERSION) {
     errors.push("❌ MIN_APP_VERSION is required");
+  } else if (!/^\d+\.\d+\.\d+$/.test(process.env.MIN_APP_VERSION.trim())) {
+    errors.push(
+      "❌ MIN_APP_VERSION must be a valid X.Y.Z semver string (e.g., 4.7.2)",
+    );
+  }
+
+  if (!process.env.LATEST_APP_VERSION) {
+    if (process.env.NODE_ENV === "production") {
+      warnings.push(
+        "⚠️  LATEST_APP_VERSION not set — /api/security/attestation will fall back to MIN_APP_VERSION",
+      );
+    }
+  } else if (!/^\d+\.\d+\.\d+$/.test(process.env.LATEST_APP_VERSION.trim())) {
+    errors.push(
+      "❌ LATEST_APP_VERSION must be a valid X.Y.Z semver string (e.g., 4.7.2)",
+    );
   }
 
   if (!process.env.NEXT_PUBLIC_APP_URL) {

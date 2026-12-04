@@ -404,12 +404,12 @@ infisical run --env=dev --projectId=xxxx --path=/build-time -- sh -c '
   export DART_VM_OPTIONS="--bind-address=0.0.0.0"
   flutter run \
     --dart-define=APP_DOMAIN="$NEXT_PUBLIC_APP_DOMAIN" \
-    --dart-define=APP_VERSION="$NEXT_PUBLIC_APP_VERSION" \
+    --dart-define=APP_VERSION="4.7.2" \
     --dart-define=AUTHOR_NAME="$NEXT_PUBLIC_AUTHOR_NAME" \
     --dart-define=AUTHOR_URL="$NEXT_PUBLIC_AUTHOR_URL" \
     --dart-define=GITHUB_URL="$NEXT_PUBLIC_GITHUB_URL" \
     --dart-define=DONATE_URL="$NEXT_PUBLIC_DONATE_URL" \
-    --dart-define=APP_NAME="$APP_NAME" \
+    --dart-define=APP_NAME="GhostClass" \
     --dart-define=ANDROID_PACKAGE_NAME="$ANDROID_PACKAGE_NAME" \
     --dart-define=IOS_APP_ID="$IOS_APP_ID" \
     --dart-define=FIREBASE_API_KEY_ANDROID="$FIREBASE_API_KEY_ANDROID" \
@@ -518,8 +518,7 @@ directly from their own device IPs, avoiding this shared bottleneck.
 
 ## 🤝 Contributing
 
-We welcome contributions! GhostClass uses an **automatic version bumping
-system**. See **[CONTRIBUTING.md](docs/CONTRIBUTING.md)** for details.
+We welcome contributions! GhostClass uses **Trunk-Based Development with decoupled component versioning** (`web`, `mobile`, `backup`) and signed `pre-push` version bumping. See **[CONTRIBUTING.md](docs/CONTRIBUTING.md)** for details.
 
 ## 👥 Maintained by
 

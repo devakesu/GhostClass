@@ -30,6 +30,8 @@
     "test:e2e:headed": "playwright test --headed",
     "test:all": "npm run test:coverage && npm run test:e2e",
     "generate:firebase-json": "node scripts/generate-firebase-json.js",
+    "version:bump": "node scripts/bump-version.js",
+    "version:sync": "node scripts/sync-version.js",
     "prepare": "husky"
   },
   "browserslist": [

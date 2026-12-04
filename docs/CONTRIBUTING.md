@@ -76,45 +76,48 @@ flutter build apk        # Build Android APK
 5. Commit with clear messages (see [Commit Messages](#commit-messages))
 6. Push and create a Pull Request
 
-**Important**: Centralized version values apply automatically! See
+**Important**: Component versions are bumped automatically on `git push`! See
 [Versioning System](#versioning-system) below.
 
 ## Versioning System
 
-GhostClass derives its build versions dynamically via centralized Infisical
-runtime and CI configurations (`NEXT_PUBLIC_APP_VERSION`). Contributors do not
-need to manually compute or inject git semantic rollover tags when proposing
-features. Maintainers synchronize version thresholds directly in the project
-dashboard prior to production releases.
+GhostClass uses **Trunk-Based Development with Decoupled Component Versioning** (`web`, `mobile`, and `backup`). When you push a feature/fix branch, `.husky/pre-push` compares `origin/main...HEAD`, bumps only the components whose files changed (using the rollover-at-9 rules in [VERSIONING.md](VERSIONING.md) and Conventional Commits), creates a signed commit, and pushes the updated branch.
+
+You can also bump a component manually before pushing:
+
+```bash
+npm run version:bump -- --component web --type minor
+npm run version:bump -- --component mobile --type patch
+```
 
 ## Pull Request Process
 
 ### Creating a PR
 
-1. Push your branch to GitHub
-2. Open a Pull Request against `main`
-3. Fill in the PR template:
+1. Create a short-lived branch from `main` (`feat/*`, `fix/*`, `chore/*`, `hotfix/*`)
+2. Push your branch to GitHub (`.husky/pre-push` creates a signed bump commit if needed)
+3. Open a Pull Request against `main`
+4. Fill in the PR template:
    - Description of changes
    - Related issue numbers
    - Testing notes
-4. Wait for auto-bump (same-repo) or manually bump (fork)
 5. Request review from maintainers
 
 ### PR Checklist
 
-- [ ] Tests pass locally (`npm run test`)
-- [ ] Linter passes (`npm run lint`)
-- [ ] Version bumped (automatic or manual)
+- [ ] Tests pass locally (`npm run test` / `flutter test`)
+- [ ] Linter passes (`npm run lint` / `flutter analyze`)
+- [ ] Commits are GPG/SSH signed (`git commit -S`)
 - [ ] Documentation updated (if needed)
 - [ ] Commit messages follow conventions
 
 ### Review & Merge
 
-1. Automated tests run on your PR
+1. Automated checks run on your PR (`Build Guard`, path-gated `Tests`, `Mobile Tests`, `CodeQL`)
 2. Maintainers review your code
 3. Address feedback or requested changes
-4. Once approved, maintainer merges
-5. Auto-tagging and release workflows run automatically
+4. Once approved, maintainer merges (`Create a merge commit` to preserve signed commits)
+5. `release.yml` builds & releases only changed components on `main` (or when a signed `web-v*` / `mobile-v*` / `backup-v*` tag is pushed)
 
 ## Code Quality & Testing
 
@@ -256,10 +259,11 @@ Closes #123
 
 ### Version Management
 
-- App Versioning: Controlled directly via `NEXT_PUBLIC_APP_VERSION` injected
-  dynamically at runtime/compile-time.
-- Release Automation: Dynamic multi-arch bundles and attestation manual updates
-  are published synchronously upon successful merges to the primary main trunk.
+- **Web (`web-vX.Y.Z`)**: Version stored in `package.json` (`package-lock.json`, `public/openapi/openapi.yaml`), injected as `APP_VERSION` at Docker build time.
+- **Mobile (`mobile-vX.Y.Z`)**: Version stored in `mobile/pubspec.yaml` (`X.Y.Z`), with Play Store `versionCode` supplied by CI (`--build-number=${{ github.run_number }}`).
+- **Backup (`backup-vX.Y.Z`)**: Version stored in `backup/VERSION`.
+- **Mobile Update Policy**: `MIN_APP_VERSION` and `LATEST_APP_VERSION` are managed dynamically in Infisical `/runtime` and read by `/api/security/attestation`.
+- **Signed Component Tags**: Push `git tag -s web-vX.Y.Z` (or `mobile-v*` / `backup-v*`) to cut a tag-verified release, or include `[skip release]` in a merge commit to batch PRs before tagging.
 
 ---
 
