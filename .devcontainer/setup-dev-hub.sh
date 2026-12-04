@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 CONTAINER_NAME="GhostClass_Sandbox"
-IMAGE_NAME="ghostclass-devhub:latest"
+IMAGE_NAME="ghostclass-dev:latest"
 
 echo -e "\033[1;36m[GhostClass] Initializing DevContainer Launcher...\033[0m"
 
@@ -39,13 +39,13 @@ echo -e "\033[1;33m[DevContainer] 'devcontainer' CLI not found on host.\033[0m"
 echo -e "\033[1;36m[Docker] Building $IMAGE_NAME from .devcontainer/Dockerfile...\033[0m"
 
 cd "$PROJECT_ROOT"
-docker build -t "$IMAGE_NAME" -f .devcontainer/Dockerfile .
+docker build -t "$IMAGE_NAME" -f .devcontainer/Dockerfile .devcontainer
 
 # Check if container is already running
-if docker ps --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
+if grep -q "^${CONTAINER_NAME}$" < <(docker ps --format '{{.Names}}'); then
     echo -e "\033[1;32m[Docker] Container ${CONTAINER_NAME} is already running.\033[0m"
 else
-    if docker ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
+    if grep -q "^${CONTAINER_NAME}$" < <(docker ps -a --format '{{.Names}}'); then
         echo -e "\033[1;36m[Docker] Starting existing stopped container ${CONTAINER_NAME}...\033[0m"
         docker start "${CONTAINER_NAME}" >/dev/null
     else

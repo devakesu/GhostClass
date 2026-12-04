@@ -2,72 +2,51 @@
   "name": "GhostClass Development",
   "build": {
     "dockerfile": "Dockerfile",
-    "context": "..",
-    "options": ["-t", "ghostclass-devhub:latest"]
+    "context": ".",
+    "options": ["-t", "ghostclass-dev:latest"]
   },
   "workspaceFolder": "/workspaces/GhostClass",
   "remoteUser": "vscode",
 
   "features": {
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
-      "version": "latest",
+      "version": "29.10.1",
       "enableNonRootDocker": "true",
       "moby": false
     }
   },
 
   "mounts": [
-    "source=ghostclass-pub-cache,target=/home/vscode/.pub-cache,type=volume",
-    "source=ghostclass-gradle-cache,target=/home/vscode/.gradle,type=volume",
-    "source=ghostclass-npm-cache,target=/home/vscode/.npm,type=volume",
-    "source=ghostclass-playwright-cache,target=/home/vscode/.cache/ms-playwright,type=volume",
-    "target=/workspaces/GhostClass/mobile/.dart_tool,type=volume",
-    "target=/workspaces/GhostClass/mobile/build,type=volume",
-    "source=/tmp/.X11-unix,target=/tmp/.X11-unix,type=bind"
+    "source=devhub-pub-cache,target=/home/vscode/.pub-cache,type=volume",
+    "source=devhub-gradle-cache,target=/home/vscode/.gradle,type=volume",
+    "source=devhub-npm-cache,target=/home/vscode/.npm,type=volume",
+    "source=devhub-pip-cache,target=/home/vscode/.cache/pip,type=volume",
+    "source=devhub-uv-cache,target=/home/vscode/.cache/uv,type=volume",
+    "source=devhub-playwright-cache,target=/home/vscode/.cache/ms-playwright,type=volume",
+    "source=devhub-vscode-extensions,target=/home/vscode/.vscode-server/extensions,type=volume",
+    "source=ghostclass-android,target=/home/vscode/.android,type=volume",
+    "source=ghostclass-dart-tool,target=/workspaces/GhostClass/mobile/.dart_tool,type=volume",
+    "source=ghostclass-build,target=/workspaces/GhostClass/mobile/build,type=volume"
   ],
 
   "forwardPorts": [3000, 8181, 54321, 54322, 54323, 4000, 5001, 8080, 9099],
   "portsAttributes": {
-    "3000": {
-      "label": "GhostClass Web (Next.js)",
-      "onAutoForward": "silent"
-    },
-    "8181": {
-      "label": "Dart DevTools",
-      "onAutoForward": "silent"
-    },
-    "54321": {
-      "label": "Supabase API Gateway",
-      "onAutoForward": "silent"
-    },
-    "54322": {
-      "label": "PostgreSQL Database",
-      "onAutoForward": "silent"
-    },
-    "54323": {
-      "label": "Supabase Studio",
-      "onAutoForward": "silent"
-    },
-    "4000": {
-      "label": "Firebase Emulator Suite",
-      "onAutoForward": "silent"
-    },
-    "5001": {
-      "label": "Firebase Functions",
-      "onAutoForward": "silent"
-    },
-    "8080": {
-      "label": "Firebase Firestore Emulator",
-      "onAutoForward": "silent"
-    },
-    "9099": {
-      "label": "Firebase Auth Emulator",
-      "onAutoForward": "silent"
-    }
+    "3000": { "label": "GhostClass Web (Next.js)", "onAutoForward": "silent" },
+    "8181": { "label": "Dart DevTools", "onAutoForward": "silent" },
+    "54321": { "label": "Supabase API Gateway", "onAutoForward": "silent" },
+    "54322": { "label": "PostgreSQL Database", "onAutoForward": "silent" },
+    "54323": { "label": "Supabase Studio", "onAutoForward": "silent" },
+    "4000": { "label": "Firebase Emulator Suite", "onAutoForward": "silent" },
+    "5001": { "label": "Firebase Functions", "onAutoForward": "silent" },
+    "8080": { "label": "Firebase Firestore Emulator", "onAutoForward": "silent" },
+    "9099": { "label": "Firebase Auth Emulator", "onAutoForward": "silent" }
   },
 
   "containerEnv": {
     "ADB_SERVER_SOCKET": "tcp:host.docker.internal:5037",
+    "ANDROID_USER_HOME": "/home/vscode/.android",
+    "GRADLE_USER_HOME": "/home/vscode/.gradle",
+    "PUB_CACHE": "/home/vscode/.pub-cache",
     "NODE_OPTIONS": "--max-old-space-size=9216",
     "DISPLAY": "${localEnv:DISPLAY}",
     "WAYLAND_DISPLAY": "${localEnv:WAYLAND_DISPLAY}",
@@ -84,7 +63,7 @@
     "--restart=unless-stopped"
   ],
 
-  "postCreateCommand": "touch ~/.sudo_as_admin_successful ~/.hushlogin 2>/dev/null || true; for gid in $(id -G); do if ! getent group $gid >/dev/null 2>&1; then sudo groupadd -g $gid host-group-$gid 2>/dev/null || true; fi; done; bash /home/vscode/init_workspace.sh",
+  "postCreateCommand": "bash /home/vscode/init_workspace.sh",
 
   "customizations": {
     "vscode": {
@@ -117,28 +96,13 @@
         "dart.flutterSdkPath": "/opt/flutter",
         "editor.formatOnSave": true,
         "editor.defaultFormatter": "esbenp.prettier-vscode",
-        "[dart]": {
-          "editor.defaultFormatter": "Dart-Code.dart-code",
-          "editor.formatOnSave": true
-        },
-        "[typescript]": {
-          "editor.defaultFormatter": "esbenp.prettier-vscode"
-        },
-        "[typescriptreact]": {
-          "editor.defaultFormatter": "esbenp.prettier-vscode"
-        },
-        "[javascript]": {
-          "editor.defaultFormatter": "esbenp.prettier-vscode"
-        },
-        "[javascriptreact]": {
-          "editor.defaultFormatter": "esbenp.prettier-vscode"
-        },
-        "[json]": {
-          "editor.defaultFormatter": "esbenp.prettier-vscode"
-        },
-        "[jsonc]": {
-          "editor.defaultFormatter": "esbenp.prettier-vscode"
-        },
+        "[dart]": { "editor.defaultFormatter": "Dart-Code.dart-code", "editor.formatOnSave": true },
+        "[typescript]": { "editor.defaultFormatter": "esbenp.prettier-vscode" },
+        "[typescriptreact]": { "editor.defaultFormatter": "esbenp.prettier-vscode" },
+        "[javascript]": { "editor.defaultFormatter": "esbenp.prettier-vscode" },
+        "[javascriptreact]": { "editor.defaultFormatter": "esbenp.prettier-vscode" },
+        "[json]": { "editor.defaultFormatter": "esbenp.prettier-vscode" },
+        "[jsonc]": { "editor.defaultFormatter": "esbenp.prettier-vscode" },
         "editor.codeActionsOnSave": {
           "source.organizeImports": "explicit",
           "source.fixAll.eslint": "explicit"
@@ -147,12 +111,7 @@
         "js/ts.inlayHints.variableTypes.enabled": true,
         "js/ts.inlayHints.functionLikeReturnTypes.enabled": true,
         "js/ts.inlayHints.parameterNames.enabled": "all",
-        "eslint.validate": [
-          "javascript",
-          "javascriptreact",
-          "typescript",
-          "typescriptreact"
-        ],
+        "eslint.validate": ["javascript", "javascriptreact", "typescript", "typescriptreact"],
         "errorlens.enabled": true
       }
     }
