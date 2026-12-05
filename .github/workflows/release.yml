@@ -1375,6 +1375,9 @@ jobs:
 
           PREV_TAG=$(git tag -l 'backup-v*.*.*' --sort=-version:refname | grep -E '^backup-v[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^${VERSION_TAG}$" | head -n1 || echo "")
           if [ -z "$PREV_TAG" ]; then
+            PREV_TAG=$(git tag -l 'v*.*.*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || echo "")
+          fi
+          if [ -z "$PREV_TAG" ]; then
             PREV_REF=$(git rev-list --max-parents=0 HEAD)
             CHANGELOG_TEXT="${PREV_REF}...${VERSION_TAG}"
           else
