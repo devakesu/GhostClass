@@ -4,15 +4,52 @@ on:
   workflow_dispatch:
     inputs:
       image_digest:
-        description: "Exact immutable image digest to deploy (e.g. sha256:...)"
+        description: "Exact immutable Web image digest to deploy (e.g. sha256:...)"
         required: false
         type: string
         default: ""
       image_tag:
-        description: "Image tag to deploy if digest is unset (defaults to version/latest)"
+        description: "Image tag to deploy if digest is unset (defaults to commit SHA)"
         required: false
         type: string
         default: ""
+      deploy_web:
+        description: "Deploy Web application to Coolify"
+        required: false
+        type: boolean
+        default: true
+      deploy_backup:
+        description: "Deploy Backup service to Coolify"
+        required: false
+        type: boolean
+        default: false
+      deploy_infra:
+        description: "Deploy Supabase migrations and CF/AWS proxies"
+        required: false
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      deploy_web:
+        required: false
+        type: boolean
+        default: false
+      web_image_digest:
+        required: false
+        type: string
+        default: ""
+      deploy_backup:
+        required: false
+        type: boolean
+        default: false
+      backup_image_digest:
+        required: false
+        type: string
+        default: ""
+      deploy_infra:
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -25,6 +62,8 @@ jobs:
   # ────────────────────────────────────────────────────────────────────────────
   deploy-supabase:
     name: Deploy Supabase
+    if: (github.event_name == 'workflow_dispatch' && inputs.deploy_infra != false) || inputs.deploy_infra == true
+    environment: production
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -77,7 +116,8 @@ jobs:
   deploy-proxy:
     name: Deploy Proxy
     needs: deploy-supabase
-    if: github.actor != 'dependabot[bot]'
+    if: always() && !cancelled() && (needs.deploy-supabase.result == 'success' || needs.deploy-supabase.result == 'skipped') && github.actor != 'dependabot[bot]' && ((github.event_name == 'workflow_dispatch' && inputs.deploy_infra != false) || inputs.deploy_infra == true)
+    environment: production
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -376,7 +416,9 @@ jobs:
   # ────────────────────────────────────────────────────────────────────────────
   deploy-prod:
     name: Deploy Production
-    needs: deploy-proxy
+    needs: [deploy-supabase, deploy-proxy]
+    if: always() && !cancelled() && (needs.deploy-supabase.result == 'success' || needs.deploy-supabase.result == 'skipped') && (needs.deploy-proxy.result == 'success' || needs.deploy-proxy.result == 'skipped') && ((github.event_name == 'workflow_dispatch' && (inputs.deploy_web != false || inputs.deploy_backup != false)) || inputs.deploy_web == true || inputs.deploy_backup == true)
+    environment: production
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -399,19 +441,20 @@ jobs:
           secret-path: "/ci"
         continue-on-error: true
 
-      - name: Trigger Coolify deployment
+      - name: Trigger Coolify Web deployment
+        if: (github.event_name == 'workflow_dispatch' && inputs.deploy_web != false) || inputs.deploy_web == true
         env:
           COOLIFY_BASE_URL: ${{ env.COOLIFY_BASE_URL || secrets.COOLIFY_BASE_URL }}
           COOLIFY_APP_ID: ${{ env.COOLIFY_APP_ID || secrets.COOLIFY_APP_ID }}
           COOLIFY_API_TOKEN: ${{ env.COOLIFY_API_TOKEN || secrets.COOLIFY_API_TOKEN }}
-          INPUT_DIGEST: ${{ github.event.inputs.image_digest || '' }}
-          INPUT_TAG: ${{ github.event.inputs.image_tag || '' }}
+          INPUT_WEB_DIGEST: ${{ inputs.web_image_digest || '' }}
+          INPUT_DIGEST: ${{ inputs.image_digest || '' }}
+          INPUT_TAG: ${{ inputs.image_tag || '' }}
           REPO_OWNER: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
           set +x
 
-          # Validate required Coolify configuration
           : "${COOLIFY_BASE_URL:?COOLIFY_BASE_URL secret is required}"
           : "${COOLIFY_APP_ID:?COOLIFY_APP_ID secret is required}"
           : "${COOLIFY_API_TOKEN:?COOLIFY_API_TOKEN secret is required}"
@@ -421,37 +464,35 @@ jobs:
           [ -n "$COOLIFY_APP_ID" ] && echo "::add-mask::$COOLIFY_APP_ID"
 
           REPO_NAME=$(echo "${{ github.repository }}" | cut -d'/' -f2 | tr '[:upper:]' '[:lower:]')
-          VERSION="${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION || 'latest' }}"
-
-          TARGET_TAG="${INPUT_DIGEST:-${INPUT_TAG:-${{ github.sha }}}}"
+          TARGET_TAG="${INPUT_WEB_DIGEST:-${INPUT_DIGEST:-${INPUT_TAG:-${{ github.sha }}}}}"
 
           REPO_OWNER_LOWER=$(echo "${REPO_OWNER}" | tr '[:upper:]' '[:lower:]')
           IMAGE_REPO="ghcr.io/${REPO_OWNER_LOWER}/${REPO_NAME}"
-          echo "Updating Coolify application to image: ${IMAGE_REPO}:${TARGET_TAG}"
+          echo "Updating Coolify Web application to image: ${IMAGE_REPO}@${TARGET_TAG}"
 
-          # 1. Update application image reference to the exact repository and tag
           curl --fail-with-body --silent --show-error -X PATCH \
             "${COOLIFY_BASE_URL}/api/v1/applications/${COOLIFY_APP_ID}" \
             -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
             -H "Content-Type: application/json" \
             -d "{\"docker_registry_image_name\": \"${IMAGE_REPO}\", \"docker_registry_image_tag\": \"${TARGET_TAG}\"}"
 
-          echo "✓ Coolify application image reference updated"
+          echo "✓ Coolify Web image reference updated"
 
-          # 2. Trigger deployment
           curl --fail-with-body --silent --show-error -X POST \
             "${COOLIFY_BASE_URL}/api/v1/deploy?uuid=$COOLIFY_APP_ID" \
             -H "Authorization: Bearer $COOLIFY_API_TOKEN"
 
-          echo "✓ Deployment triggered successfully"
+          echo "✓ Web deployment triggered successfully"
 
-      - name: Trigger Coolify backup deployment (optional)
+      - name: Trigger Coolify Backup deployment (optional)
+        if: (github.event_name == 'workflow_dispatch' && inputs.deploy_backup != false) || inputs.deploy_backup == true
         env:
           COOLIFY_BASE_URL: ${{ env.COOLIFY_BASE_URL || secrets.COOLIFY_BASE_URL }}
           COOLIFY_BACKUP_APP_ID: ${{ env.COOLIFY_BACKUP_APP_ID || secrets.COOLIFY_BACKUP_APP_ID || vars.COOLIFY_BACKUP_APP_ID || '' }}
           COOLIFY_API_TOKEN: ${{ env.COOLIFY_API_TOKEN || secrets.COOLIFY_API_TOKEN }}
           REPO_OWNER: ${{ github.repository_owner }}
-          INPUT_TAG: ${{ github.event.inputs.image_tag || '' }}
+          INPUT_BACKUP_DIGEST: ${{ inputs.backup_image_digest || '' }}
+          INPUT_TAG: ${{ inputs.image_tag || '' }}
         run: |
           set -euo pipefail
           set +x
@@ -464,20 +505,18 @@ jobs:
           [ -n "$COOLIFY_BASE_URL" ] && echo "::add-mask::$COOLIFY_BASE_URL"
           [ -n "$COOLIFY_BACKUP_APP_ID" ] && echo "::add-mask::$COOLIFY_BACKUP_APP_ID"
 
-          TARGET_TAG="${INPUT_TAG:-${{ github.sha }}}"
+          TARGET_TAG="${INPUT_BACKUP_DIGEST:-${INPUT_TAG:-${{ github.sha }}}}"
           REPO_OWNER_LOWER=$(echo "${REPO_OWNER}" | tr '[:upper:]' '[:lower:]')
           BACKUP_IMAGE_REPO="ghcr.io/${REPO_OWNER_LOWER}/ghostclass-backup"
 
-          echo "Updating Coolify backup service (${COOLIFY_BACKUP_APP_ID}) to immutable hash: ${BACKUP_IMAGE_REPO}:${TARGET_TAG}"
+          echo "Updating Coolify backup service (${COOLIFY_BACKUP_APP_ID}) to: ${BACKUP_IMAGE_REPO}:${TARGET_TAG}"
 
-          # 1. Update application image reference to the exact repository and tag
           curl --fail-with-body --silent --show-error -X PATCH \
             "${COOLIFY_BASE_URL}/api/v1/applications/${COOLIFY_BACKUP_APP_ID}" \
             -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
             -H "Content-Type: application/json" \
             -d "{\"docker_registry_image_name\": \"${BACKUP_IMAGE_REPO}\", \"docker_registry_image_tag\": \"${TARGET_TAG}\"}"
 
-          # 2. Trigger deployment
           echo "Deploying backup service to Coolify (${COOLIFY_BACKUP_APP_ID})"
           curl --fail-with-body --silent --show-error -X POST \
             "${COOLIFY_BASE_URL}/api/v1/deploy?uuid=${COOLIFY_BACKUP_APP_ID}" \

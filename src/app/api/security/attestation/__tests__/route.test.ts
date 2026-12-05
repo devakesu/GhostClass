@@ -18,7 +18,7 @@ describe("GET /api/security/attestation", () => {
     vi.clearAllMocks();
     process.env.FIREBASE_APP_ID_ANDROID = "android-app-id";
     process.env.FIREBASE_APP_ID_IOS = "ios-app-id";
-    process.env.NEXT_PUBLIC_APP_VERSION = "3.0.8";
+    process.env.LATEST_APP_VERSION = "3.0.8";
     process.env.MIN_APP_VERSION = "3.0.8";
   });
 
@@ -137,7 +137,7 @@ describe("GET /api/security/attestation", () => {
   });
 
   it("clamps latestVersion to minVersion when latestVersion is older than minVersion", async () => {
-    process.env.NEXT_PUBLIC_APP_VERSION = "4.2.9";
+    process.env.LATEST_APP_VERSION = "4.2.9";
     process.env.MIN_APP_VERSION = "4.7.0";
 
     const { getAppCheck } = await import("@/lib/firebase/admin");
@@ -172,7 +172,7 @@ describe("GET /api/security/attestation", () => {
   });
 
   it("keeps latestVersion when it is newer than minVersion", async () => {
-    process.env.NEXT_PUBLIC_APP_VERSION = "4.7.1";
+    process.env.LATEST_APP_VERSION = "4.7.1";
     process.env.MIN_APP_VERSION = "4.7.0";
 
     const { getAppCheck } = await import("@/lib/firebase/admin");
@@ -198,7 +198,7 @@ describe("GET /api/security/attestation", () => {
   });
 
   it("uses MIN_APP_VERSION when present", async () => {
-    process.env.NEXT_PUBLIC_APP_VERSION = "4.2.9";
+    process.env.LATEST_APP_VERSION = "4.2.9";
     process.env.MIN_APP_VERSION = "4.3.0";
 
     const { getAppCheck } = await import("@/lib/firebase/admin");
@@ -221,6 +221,32 @@ describe("GET /api/security/attestation", () => {
 
     expect(data.minVersion).toBe("4.3.0");
     expect(data.latestVersion).toBe("4.3.0");
+  });
+
+  it("falls back latestVersion to MIN_APP_VERSION when LATEST_APP_VERSION is unset", async () => {
+    delete process.env.LATEST_APP_VERSION;
+    process.env.MIN_APP_VERSION = "4.7.2";
+
+    const { getAppCheck } = await import("@/lib/firebase/admin");
+    vi.mocked(getAppCheck).mockReturnValue({
+      verifyToken: vi.fn().mockResolvedValue({
+        appId: "android-app-id",
+        token: { iss: "test-iss", app_id: "android-app-id" },
+      }),
+    } as never);
+
+    const req = new NextRequest("http://localhost/api/security/attestation", {
+      method: "GET",
+      headers: {
+        "X-Firebase-AppCheck": "valid-token",
+      },
+    });
+
+    const res = await GET(req);
+    const data = await res.json();
+
+    expect(data.minVersion).toBe("4.7.2");
+    expect(data.latestVersion).toBe("4.7.2");
   });
 
   it("returns 429 when rate limit is exceeded", async () => {

@@ -10,13 +10,28 @@ function getTscCommand() {
   return "tsc --noEmit";
 }
 
+function quoteFiles(files) {
+  return files.map((file) => `"${file}"`).join(" ");
+}
+
 module.exports = {
-  // 1. Type Check: Runs on the whole project (function form = ignore file args, run once)
-  "**/*.{ts,tsx}": () => getTscCommand(),
+  // Format and lint staged web/E2E JS/TS files sequentially
+  "{src,e2e}/**/*.{js,jsx,ts,tsx}": (files) => [
+    `npx prettier --write ${quoteFiles(files)}`,
+    `node node_modules/eslint/bin/eslint.js --no-warn-ignored --fix ${quoteFiles(files)}`,
+  ],
 
-  // 2. Linting: Runs on the whole project (function form = ignore file args, run once)
-  "**/*.{js,jsx,ts,tsx}": () => {
-    return "node node_modules/eslint/bin/eslint.js . --fix";
-  },
+  // Format staged scripts and non-JS/TS web assets
+  "scripts/**/*.{js,ts}": (files) => `npx prettier --write ${quoteFiles(files)}`,
+  "{src,e2e}/**/*.{css,json,md}": (files) =>
+    `npx prettier --write ${quoteFiles(files)}`,
+
+  // Typecheck only when TypeScript files are staged
+  "{src,e2e}/**/*.{ts,tsx}": () => getTscCommand(),
+
+  // Format only staged Dart files
+  "mobile/**/*.dart": (files) => `dart format ${quoteFiles(files)}`,
+
+  // Run Flutter static analysis only when Dart/pubspec files are staged
+  "mobile/**/*.{dart,yaml}": () => 'sh -c "cd mobile && flutter analyze"',
 };
-

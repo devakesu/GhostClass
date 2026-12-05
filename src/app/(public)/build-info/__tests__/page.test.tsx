@@ -27,7 +27,7 @@ describe("BuildInfoPage", () => {
 
     // Set base environment variables using vi.stubEnv
     vi.stubEnv("APP_COMMIT_SHA", "abc123def456");
-    vi.stubEnv("NEXT_PUBLIC_APP_VERSION", "1.8.0");
+    vi.stubEnv("APP_VERSION", "1.8.0");
     vi.stubEnv("BUILD_TIMESTAMP", "2026-02-18T15:30:45Z");
     vi.stubEnv("GITHUB_REPOSITORY", "owner/repo");
     vi.stubEnv("GITHUB_RUN_ID", "12345");

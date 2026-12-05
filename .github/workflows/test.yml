@@ -2,9 +2,9 @@ name: Tests
 
 on:
   push:
-    branches: [main, "release/*"]
+    branches: [main]
   pull_request:
-    branches: [main, "release/*"]
+    branches: [main]
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
@@ -12,34 +12,82 @@ env:
 permissions: {}
 
 jobs:
+  changes:
+    name: Detect Web Changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - name: Filter changed paths
+        uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+        id: filter
+        with:
+          filters: |
+            web:
+              - 'src/**'
+              - 'public/**'
+              - 'e2e/**'
+              - 'scripts/**'
+              - 'mocks/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'next.config.*'
+              - 'tsconfig.json'
+              - 'vitest.*'
+              - 'playwright.*'
+              - 'eslint.config.*'
+              - 'postcss.config.*'
+              - 'components.json'
+              - '.github/workflows/test.yml'
+
   unit-tests:
+    needs: changes
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
+      - name: Skip notice
+        if: needs.changes.outputs.web != 'true'
+        run: echo "⏭️ Skipping web unit tests (no web or test files changed)."
+
       - name: Checkout
+        if: needs.changes.outputs.web == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: needs.changes.outputs.web == 'true'
         with:
           node-version: "26.13.1"
           cache: "npm"
 
       - name: Install dependencies
+        if: needs.changes.outputs.web == 'true'
         run: npm ci --legacy-peer-deps
 
       - name: Run ESLint & SonarJS Audit
+        if: needs.changes.outputs.web == 'true'
         # Fails the pipeline if there is even a single warning or error
         run: npx eslint . --max-warnings=0
 
       - name: TypeScript Compiler Check
+        if: needs.changes.outputs.web == 'true'
         # Verifies type safety without outputting compiled files
         run: npm run typecheck
 
       - name: Run unit tests with coverage
+        if: needs.changes.outputs.web == 'true'
         run: npm run test:coverage
 
       - name: Upload coverage to Codecov
+        if: needs.changes.outputs.web == 'true'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
         with:
           files: ./coverage/lcov.info
@@ -47,6 +95,7 @@ jobs:
           fail_ci_if_error: false
 
   e2e-tests:
+    needs: changes
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -62,12 +111,12 @@ jobs:
       PROXY_RATE_LIMIT_REQUESTS: "120"
       PROXY_RATE_LIMIT_WINDOW: "60"
       BREVO_API_KEY: "test-brevo-key"
-      NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x000000000000000000000AA"
+      NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA"
       TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA"
       JWE_PRIVATE_KEY: "test-jwe-private-key-pem"
-      NEXT_PUBLIC_APP_NAME: "GhostClass"
-      NEXT_PUBLIC_APP_VERSION: "3.0.8"
-      MIN_APP_VERSION: "3.0.8"
+      APP_VERSION: "4.7.2"
+      MIN_APP_VERSION: "4.7.2"
+      LATEST_APP_VERSION: "4.7.2"
       NEXT_PUBLIC_BACKEND_URL: "http://localhost:8080"
       NEXT_PUBLIC_APP_URL: "http://localhost:3000"
       NEXT_PUBLIC_APP_DOMAIN: "localhost"
@@ -81,24 +130,33 @@ jobs:
       FIREBASE_APP_ID_IOS: "1:123:ios:abc"
       NODE_ENV: "test"
     steps:
+      - name: Skip notice
+        if: needs.changes.outputs.web != 'true'
+        run: echo "⏭️ Skipping E2E tests (no web or test files changed)."
+
       - name: Checkout
+        if: needs.changes.outputs.web == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: needs.changes.outputs.web == 'true'
         with:
           node-version: "26.13.1"
           cache: "npm"
 
       - name: Install dependencies
+        if: needs.changes.outputs.web == 'true'
         run: npm ci --legacy-peer-deps
 
       - name: Get Playwright version
         id: playwright-version
+        if: needs.changes.outputs.web == 'true'
         run: |
           PLAYWRIGHT_VERSION=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")
           echo "PLAYWRIGHT_VERSION=$PLAYWRIGHT_VERSION" >> $GITHUB_OUTPUT
 
       - name: Cache Playwright browsers
+        if: needs.changes.outputs.web == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: playwright-cache
         with:
@@ -107,17 +165,18 @@ jobs:
 
       - name: Install Playwright Chromium only
         run: npx playwright install --with-deps chromium
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.web == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
 
       - name: Install Chromium dependencies (cache hit)
         run: npx playwright install-deps chromium
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        if: needs.changes.outputs.web == 'true' && steps.playwright-cache.outputs.cache-hit == 'true'
 
       - name: Run E2E tests (Chromium only)
+        if: needs.changes.outputs.web == 'true'
         run: npm run test:e2e -- --project=chromium
 
       - name: Upload test results
-        if: always()
+        if: always() && needs.changes.outputs.web == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: playwright-report
