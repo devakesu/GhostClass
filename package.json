@@ -32,6 +32,7 @@
     "generate:firebase-json": "node scripts/generate-firebase-json.js",
     "version:bump": "node scripts/bump-version.js",
     "version:sync": "node scripts/sync-version.js",
+    "branches:prune": "node scripts/prune-branches.js",
     "prepare": "husky"
   },
   "browserslist": [

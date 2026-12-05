@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+set -e
+
+if [ "$3" = "1" ]; then
+  node scripts/prune-branches.js --only-main
+fi

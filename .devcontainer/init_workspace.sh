@@ -19,10 +19,11 @@ dev_init_common "$TARGET_DIR" \
     "$TARGET_DIR/mobile/.dart_tool" \
     "$TARGET_DIR/mobile/build"
 
-# --- 5. GIT SAFE DIRECTORY & PUSH DEFAULTS ---
+# --- 5. GIT SAFE DIRECTORY & PUSH/FETCH DEFAULTS ---
 git config --global --add safe.directory "$TARGET_DIR" 2>/dev/null || true
 git config --global --add safe.directory /workspaces/GhostClass 2>/dev/null || true
 git config --global push.autoSetupRemote true 2>/dev/null || true
+git config --global fetch.prune true 2>/dev/null || true
 
 if [ -f "$TARGET_DIR/package.json" ] && [ -f "$TARGET_DIR/package-lock.json" ]; then
     echo "📦 Synchronizing Node/NPM dependencies..."
