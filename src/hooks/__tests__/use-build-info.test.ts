@@ -17,7 +17,7 @@ describe("useBuildInfo", () => {
   });
 
   it("returns default build info when environment variables are missing", () => {
-    delete process.env.NEXT_PUBLIC_APP_VERSION;
+    delete process.env.APP_VERSION;
     delete process.env.NEXT_PUBLIC_BRANCH;
     delete process.env.NEXT_PUBLIC_COMMIT;
     delete process.env.NEXT_PUBLIC_IS_LEGACY;
@@ -34,7 +34,7 @@ describe("useBuildInfo", () => {
   });
 
   it("returns build info from environment variables", () => {
-    process.env.NEXT_PUBLIC_APP_VERSION = "2.0.0";
+    process.env.APP_VERSION = "2.0.0";
     process.env.NEXT_PUBLIC_BRANCH = "feature-x";
     process.env.NEXT_PUBLIC_COMMIT = "abcdef123";
     process.env.NEXT_PUBLIC_IS_LEGACY = "true";

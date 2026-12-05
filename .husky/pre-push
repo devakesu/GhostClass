@@ -1,0 +1,3 @@
+set -e
+
+node scripts/pre-push-bump.js "$1" "$2"

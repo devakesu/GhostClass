@@ -1,149 +1,232 @@
+#!/usr/bin/env node
+
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
 
-// 1. Determine running mode and target version
-const isPreCommit = process.argv.includes("--pre-commit");
-let targetVersion = process.env.NEXT_PUBLIC_APP_VERSION;
+const ROOT_DIR = path.join(__dirname, "..");
+const SEMVER_REGEX = /^\d+\.\d+\.\d+$/;
+const VALID_COMPONENTS = ["web", "mobile", "backup"];
 
-if (!targetVersion && !isPreCommit && process.argv[2]) {
-  targetVersion = process.argv[2];
+/**
+ * Parses a version string from file contents for a given component.
+ * Mobile pubspec may still contain a legacy `+build` suffix, which is stripped.
+ * @param {"web"|"mobile"|"backup"} component
+ * @param {string} content
+ * @returns {string | null}
+ */
+function parseComponentVersionContent(component, content) {
+  if (component === "web") {
+    const json = JSON.parse(content);
+    return typeof json.version === "string" &&
+      SEMVER_REGEX.test(json.version.trim())
+      ? json.version.trim()
+      : null;
+  }
+  if (component === "mobile") {
+    const match = /^version:\s*(\d+\.\d+\.\d+)(?:\+\d+)?/m.exec(content);
+    return match ? match[1] : null;
+  }
+  if (component === "backup") {
+    const trimmed = content.trim();
+    return SEMVER_REGEX.test(trimmed) ? trimmed : null;
+  }
+  throw new Error(`Unknown component: ${component}`);
 }
 
-// Pre-commit hook mode: automatically derive target version from package.json
-const packageJsonPath = path.join(__dirname, "..", "package.json");
-if (isPreCommit) {
-  if (fs.existsSync(packageJsonPath)) {
-    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
-    targetVersion = packageJson.version;
-  } else {
+/**
+ * Returns the primary version-tracking file (relative to repo root) for a component.
+ * @param {"web"|"mobile"|"backup"} component
+ * @returns {string}
+ */
+function getPrimaryVersionFile(component) {
+  switch (component) {
+    case "web":
+      return "package.json";
+    case "mobile":
+      return "mobile/pubspec.yaml";
+    case "backup":
+      return "backup/VERSION";
+    default:
+      throw new Error(`Unknown component: ${component}`);
+  }
+}
+
+/**
+ * Reads the current X.Y.Z version for a component from disk.
+ * @param {"web"|"mobile"|"backup"} component
+ * @param {string} [rootDir]
+ * @returns {string}
+ */
+function readComponentVersion(component, rootDir = ROOT_DIR) {
+  const relPath = getPrimaryVersionFile(component);
+  const fullPath = path.join(rootDir, relPath);
+  if (!fs.existsSync(fullPath)) {
+    throw new Error(`Version file not found for ${component}: ${relPath}`);
+  }
+  const content = fs.readFileSync(fullPath, "utf8");
+  const version = parseComponentVersionContent(component, content);
+  if (!version) {
+    throw new Error(`Could not parse semver version from ${relPath}`);
+  }
+  return version;
+}
+
+function updateFile(filePath, modifier, updatedFiles) {
+  if (!fs.existsSync(filePath)) return;
+  const original = fs.readFileSync(filePath, "utf8");
+  const modified = modifier(original);
+  if (original !== modified) {
+    fs.writeFileSync(filePath, modified);
+    updatedFiles.push(filePath);
+  }
+}
+
+/**
+ * Synchronizes all version-bearing files belonging to a single component.
+ * Never touches .env files, MIN_APP_VERSION, or other components.
+ * @param {"web"|"mobile"|"backup"} component
+ * @param {string} targetVersion
+ * @param {{ rootDir?: string, quiet?: boolean }} [options]
+ * @returns {{ component: string, version: string, updatedFiles: string[] }}
+ */
+function syncComponentVersion(component, targetVersion, options = {}) {
+  const rootDir = options.rootDir || ROOT_DIR;
+  const quiet = Boolean(options.quiet);
+
+  if (!VALID_COMPONENTS.includes(component)) {
+    throw new Error(
+      `Invalid component "${component}". Expected one of: ${VALID_COMPONENTS.join(", ")}.`,
+    );
+  }
+  if (!SEMVER_REGEX.test(targetVersion)) {
+    throw new Error(
+      `Invalid version format "${targetVersion}". Expected X.Y.Z semver string.`,
+    );
+  }
+
+  const updatedFiles = [];
+
+  if (component === "web") {
+    updateFile(
+      path.join(rootDir, "package.json"),
+      (content) => {
+        const json = JSON.parse(content);
+        json.version = targetVersion;
+        return JSON.stringify(json, null, 2) + "\n";
+      },
+      updatedFiles,
+    );
+
+    updateFile(
+      path.join(rootDir, "package-lock.json"),
+      (content) => {
+        const json = JSON.parse(content);
+        json.version = targetVersion;
+        if (json.packages && json.packages[""]) {
+          json.packages[""].version = targetVersion;
+        }
+        return JSON.stringify(json, null, 2) + "\n";
+      },
+      updatedFiles,
+    );
+
+    updateFile(
+      path.join(rootDir, "public", "openapi", "openapi.yaml"),
+      (content) =>
+        content.replace(
+          /^ {2}version:\s*\d+\.\d+\.\d+/m,
+          `  version: ${targetVersion}`,
+        ),
+      updatedFiles,
+    );
+  } else if (component === "mobile") {
+    updateFile(
+      path.join(rootDir, "mobile", "pubspec.yaml"),
+      (content) =>
+        content.replace(
+          /^version:\s*\d+\.\d+\.\d+(?:\+\d+)?/m,
+          `version: ${targetVersion}`,
+        ),
+      updatedFiles,
+    );
+
+    updateFile(
+      path.join(rootDir, "mobile", "lib", "config", "app_config.dart"),
+      (content) =>
+        content.replace(
+          /('APP_VERSION',\s*defaultValue:\s*')\d+\.\d+\.\d+(')/g,
+          `$1${targetVersion}$2`,
+        ),
+      updatedFiles,
+    );
+  } else if (component === "backup") {
+    const versionFile = path.join(rootDir, "backup", "VERSION");
+    const nextContent = `${targetVersion}\n`;
+    const prevContent = fs.existsSync(versionFile)
+      ? fs.readFileSync(versionFile, "utf8")
+      : null;
+    if (prevContent !== nextContent) {
+      fs.writeFileSync(versionFile, nextContent);
+      updatedFiles.push(versionFile);
+    }
+  }
+
+  if (!quiet) {
     console.log(
-      " Husky Pre-commit: package.json not found. Skipping version sync.",
+      `✓ Synced ${component} to v${targetVersion} (${updatedFiles.length} file(s) updated)`,
     );
-    process.exit(0);
   }
+
+  return { component, version: targetVersion, updatedFiles };
 }
 
-// Fail-fast validation: ensure targetVersion is present and is a valid semver string
-if (!targetVersion) {
-  console.error(
-    "❌ Error: Target version is missing. Please set NEXT_PUBLIC_APP_VERSION, provide a target version CLI argument, or run in --pre-commit mode.",
-  );
-  process.exit(1);
-}
+function parseCliArgs(argv) {
+  let component = null;
+  let version = null;
+  let quiet = false;
 
-const semverRegex = /^\d+\.\d+\.\d+$/;
-if (!semverRegex.test(targetVersion)) {
-  console.error(
-    `❌ Error: Invalid version format "${targetVersion}". Version must be a valid major.minor.patch semver string (e.g., "1.2.3").`,
-  );
-  process.exit(1);
-}
-
-console.log(`🚀 Syncing repository files to version v${targetVersion}...`);
-
-const updatedFiles = [];
-
-// Helper to write file and track changes
-function updateFile(filePath, modifier) {
-  if (fs.existsSync(filePath)) {
-    const original = fs.readFileSync(filePath, "utf8");
-    const modified = modifier(original);
-    if (original !== modified) {
-      fs.writeFileSync(filePath, modified);
-      updatedFiles.push(filePath);
-      console.log(`✓ Updated ${path.basename(filePath)}`);
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--quiet" || arg === "-q") {
+      quiet = true;
+    } else if (arg === "--component" || arg === "-c") {
+      component = argv[i + 1];
+      i += 1;
+    } else if (arg.startsWith("--component=")) {
+      component = arg.slice("--component=".length);
+    } else if (!arg.startsWith("-")) {
+      if (!component && VALID_COMPONENTS.includes(arg)) {
+        component = arg;
+      } else if (!version) {
+        version = arg;
+      }
     }
   }
+
+  return { component, version, quiet };
 }
 
-// 1. Update package.json
-updateFile(packageJsonPath, (content) => {
-  const json = JSON.parse(content);
-  json.version = targetVersion;
-  return JSON.stringify(json, null, 2) + "\n";
-});
-
-// 2. Update package-lock.json
-const packageLockPath = path.join(__dirname, "..", "package-lock.json");
-updateFile(packageLockPath, (content) => {
-  const json = JSON.parse(content);
-  json.version = targetVersion;
-  if (json.packages && json.packages[""]) {
-    json.packages[""].version = targetVersion;
+if (require.main === module) {
+  const { component, version, quiet } = parseCliArgs(process.argv.slice(2));
+  if (!component || !version) {
+    console.error(
+      "Usage: node scripts/sync-version.js --component <web|mobile|backup> <X.Y.Z>",
+    );
+    process.exit(1);
   }
-  return JSON.stringify(json, null, 2) + "\n";
-});
-
-// 3. Update public/openapi/openapi.yaml
-const openApiPath = path.join(
-  __dirname,
-  "..",
-  "public",
-  "openapi",
-  "openapi.yaml",
-);
-updateFile(openApiPath, (content) => {
-  return content.replace(
-    /^ {2}version:\s*\d+\.\d+\.\d+/m,
-    `  version: ${targetVersion}`,
-  );
-});
-
-// 4. Update mobile/pubspec.yaml
-const pubspecPath = path.join(__dirname, "..", "mobile", "pubspec.yaml");
-updateFile(pubspecPath, (content) => {
-  return content.replace(
-    /^version:\s*\d+\.\d+\.\d+\+\d+/m,
-    `version: ${targetVersion}+1`,
-  );
-});
-
-// 6. Update environment files
-[".example.env", ".env", ".env.local"].forEach((file) => {
-  const filePath = path.join(__dirname, "..", file);
-  updateFile(filePath, (content) => {
-    const res = content.replace(
-      /^(NEXT_PUBLIC_APP_VERSION=)\d+\.\d+\.\d+/gm,
-      `$1${targetVersion}`,
-    );
-    return res.replace(
-      /^(MIN_APP_VERSION=)\d+\.\d+\.\d+/gm,
-      `$1${targetVersion}`,
-    );
-  });
-});
-
-// 7. Update mobile/lib/config/app_config.dart
-const appConfigPath = path.join(
-  __dirname,
-  "..",
-  "mobile",
-  "lib",
-  "config",
-  "app_config.dart",
-);
-updateFile(appConfigPath, (content) => {
-  return content.replace(
-    /('APP_VERSION',\s*defaultValue:\s*')\d+\.\d+\.\d+(')/g,
-    `$1${targetVersion}$2`,
-  );
-});
-
-// In pre-commit mode, stage all updated files automatically
-if (isPreCommit && updatedFiles.length > 0) {
-  console.log(
-    "🚀 Husky Pre-commit: Staging auto-synchronized version files...",
-  );
-  updatedFiles.forEach((file) => {
-    try {
-      /* eslint-disable-next-line */
-      execFileSync("git", ["add", file]);
-      console.log(`✓ Staged ${path.basename(file)}`);
-    } catch {
-      console.error(`❌ Failed to stage ${path.basename(file)}`);
-    }
-  });
+  try {
+    syncComponentVersion(component, version, { quiet });
+  } catch (err) {
+    console.error(`❌ ${err.message}`);
+    process.exit(1);
+  }
 }
 
-console.log(`🎉 Version sync complete!`);
+module.exports = {
+  VALID_COMPONENTS,
+  SEMVER_REGEX,
+  getPrimaryVersionFile,
+  parseComponentVersionContent,
+  readComponentVersion,
+  syncComponentVersion,
+};

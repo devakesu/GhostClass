@@ -20,7 +20,7 @@ function makeFullRequest(): NextRequest {
 
 describe("Provenance API Route", () => {
   const originalCommitSha = process.env.APP_COMMIT_SHA;
-  const originalAppVersion = process.env.NEXT_PUBLIC_APP_VERSION;
+  const originalAppVersion = process.env.APP_VERSION;
   const originalGithubRunId = process.env.GITHUB_RUN_ID;
   const originalGithubRunNumber = process.env.GITHUB_RUN_NUMBER;
   const originalGithubRepository = process.env.GITHUB_REPOSITORY;
@@ -33,7 +33,7 @@ describe("Provenance API Route", () => {
   afterEach(() => {
     const envs = [
       ["APP_COMMIT_SHA", originalCommitSha],
-      ["NEXT_PUBLIC_APP_VERSION", originalAppVersion],
+      ["APP_VERSION", originalAppVersion],
       ["GITHUB_RUN_ID", originalGithubRunId],
       ["GITHUB_RUN_NUMBER", originalGithubRunNumber],
       ["GITHUB_REPOSITORY", originalGithubRepository],
@@ -76,7 +76,7 @@ describe("Provenance API Route", () => {
   });
 
   it("should return app version from environment", async () => {
-    process.env.NEXT_PUBLIC_APP_VERSION = "3.0.0";
+    process.env.APP_VERSION = "3.0.0";
 
     const response = GET(makeRequest());
     const data = await response.json();
@@ -85,7 +85,7 @@ describe("Provenance API Route", () => {
   });
 
   it("should return 'dev' for app version when not set", async () => {
-    delete process.env.NEXT_PUBLIC_APP_VERSION;
+    delete process.env.APP_VERSION;
 
     const response = GET(makeRequest());
     const data = await response.json();

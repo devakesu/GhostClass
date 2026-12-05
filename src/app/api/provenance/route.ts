@@ -28,7 +28,7 @@ export function GET(req: Request) {
     commit: commitSha,
     commit_sha: commitSha,
     build_id: githubRunId || commitSha,
-    app_version: process.env.NEXT_PUBLIC_APP_VERSION ?? "dev",
+    app_version: process.env.APP_VERSION ?? "dev",
     image_digest: imageDigest,
     container: Boolean(
       process.env.APP_COMMIT_SHA &&
