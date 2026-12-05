@@ -102,10 +102,11 @@ if [ -z "$CURRENT_NAME" ] || [ -z "$CURRENT_EMAIL" ]; then
     fi
 fi
 
-# --- 5. GIT SAFE DIRECTORY ---
+# --- 5. GIT SAFE DIRECTORY & PUSH DEFAULTS ---
 git config --global --add safe.directory "$TARGET_DIR" 2>/dev/null || true
 git config --global --add safe.directory /workspaces/GhostClass 2>/dev/null || true
 git config --global --add safe.directory /ghostclass 2>/dev/null || true
+git config --global push.autoSetupRemote true 2>/dev/null || true
 
 # --- 6. MONOREPO DEPENDENCIES SYNCHRONIZATION ---
 if [ -f "$TARGET_DIR/package.json" ]; then

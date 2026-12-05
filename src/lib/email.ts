@@ -3,6 +3,7 @@ import * as Sentry from "@sentry/nextjs";
 import sanitizeHtml from "sanitize-html";
 import { redact } from "./utils";
 import { logger } from "./logger";
+import { APP_NAME } from "./constants/app";
 
 export interface SendEmailProps {
   to: string;
@@ -38,13 +39,12 @@ const getSenderEmail = () => {
   return "admin@" + appEmail.replace(/^@/, "");
 };
 
-const getSenderName = (fromName?: string) =>
-  fromName?.trim() || process.env.NEXT_PUBLIC_APP_NAME || "GhostClass";
+const getSenderName = (fromName?: string) => fromName?.trim() || APP_NAME;
 
 const CONFIG = {
   get sender() {
     return {
-      name: process.env.NEXT_PUBLIC_APP_NAME || "GhostClass",
+      name: APP_NAME,
       email: getSenderEmail(),
     };
   },

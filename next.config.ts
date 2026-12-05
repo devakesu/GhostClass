@@ -1,6 +1,8 @@
 import { withSentryConfig } from "@sentry/nextjs/config";
 import withSerwistInit from "@serwist/next";
 import type { NextConfig } from "next";
+import packageJson from "./package.json";
+import { APP_NAME } from "./src/lib/constants/app";
 
 if (process.env.NODE_ENV === "production") {
   process.env.SERWIST_SUPPRESS_TURBOPACK_WARNING = "1";
@@ -232,6 +234,8 @@ const nextConfig = {
 
   env: {
     NEXT_PUBLIC_GIT_COMMIT_SHA: process.env.APP_COMMIT_SHA || "unknown",
+    NEXT_PUBLIC_APP_NAME: APP_NAME,
+    APP_VERSION: process.env.APP_VERSION || packageJson.version,
   },
 
   images: {

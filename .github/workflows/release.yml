@@ -1,31 +1,65 @@
 name: Release
 
 on:
+  push:
+    branches:
+      - main
+    tags:
+      - "web-v*"
+      - "mobile-v*"
+      - "backup-v*"
   workflow_dispatch:
     inputs:
+      build_web:
+        description: "Build & release Web Docker image"
+        required: false
+        type: boolean
+        default: false
+      build_mobile:
+        description: "Build & release Flutter Android APK/AAB"
+        required: false
+        type: boolean
+        default: false
+      build_backup:
+        description: "Build & release Backup Runner Docker image"
+        required: false
+        type: boolean
+        default: false
       build_arm64:
         description: "Build ARM64 architecture (slower, ~5min extra)"
         required: false
         type: boolean
         default: false
-  push:
-    branches:
-      - main
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 permissions: {}
+
 jobs:
-  # Initial repository check guard
+  # ────────────────────────────────────────────────────────────────────────────
+  # Job 0: Security Guard, Tag Verification & Component Plan
+  # ────────────────────────────────────────────────────────────────────────────
   guard:
     name: Build Guard
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
+    outputs:
+      build_web: ${{ steps.plan.outputs.build_web }}
+      build_mobile: ${{ steps.plan.outputs.build_mobile }}
+      build_backup: ${{ steps.plan.outputs.build_backup }}
+      deploy_infra: ${{ steps.plan.outputs.deploy_infra }}
+      web_version: ${{ steps.plan.outputs.web_version }}
+      mobile_version: ${{ steps.plan.outputs.mobile_version }}
+      backup_version: ${{ steps.plan.outputs.backup_version }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
@@ -36,13 +70,200 @@ jobs:
           exit-code: "1"
           severity: "CRITICAL,HIGH"
 
-  # Build, sign, and push Docker images
+      - name: Import GPG and SSH public keys for tag verification
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+
+          mkdir -p -m 700 ~/.gnupg
+          mkdir -p -m 700 ~/.ssh
+          touch ~/.ssh/allowed_signers
+          git config --global gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers
+
+          CANDIDATES=(
+            "${{ github.actor }}"
+            "${{ github.repository_owner }}"
+            "web-flow"
+          )
+
+          for user in "${CANDIDATES[@]}"; do
+            clean_user=$(echo "$user" | tr -d '[:space:]')
+            if [ -n "$clean_user" ]; then
+              curl -fsSL --retry 3 --retry-connrefused --max-time 10 \
+                "https://github.com/${clean_user}.gpg" 2>/dev/null | gpg --batch --import 2>/dev/null || true
+
+              curl -fsSL --retry 3 --retry-connrefused --max-time 10 \
+                "https://github.com/${clean_user}.keys" 2>/dev/null | while IFS= read -r key || [ -n "$key" ]; do
+                  if [[ "$key" =~ ^(ssh-|ecdsa-|sk-) ]]; then
+                    echo "* $key" >> ~/.ssh/allowed_signers
+                  fi
+                done || true
+            fi
+          done
+
+          if [ -f ~/.ssh/allowed_signers ]; then
+            sort -u ~/.ssh/allowed_signers -o ~/.ssh/allowed_signers
+          fi
+
+          # Attempt keyserver lookup if tag uses a GPG key not yet imported
+          TAG_KEY_ID=$(git for-each-ref --format='%(objectname)' "refs/tags/${GITHUB_REF_NAME}" | xargs -I{} git cat-file -p {} | grep -oE 'keyid [A-F0-9]+' | awk '{print $2}' || true)
+          if [ -n "$TAG_KEY_ID" ]; then
+            gpg --batch --keyserver keyserver.ubuntu.com --recv-keys "$TAG_KEY_ID" 2>/dev/null || \
+            gpg --batch --keyserver keys.openpgp.org --recv-keys "$TAG_KEY_ID" 2>/dev/null || true
+          fi
+
+      - name: Verify signed component tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          echo "Verifying cryptographic signature on tag: ${GITHUB_REF_NAME}"
+          git verify-tag "${GITHUB_REF_NAME}"
+          echo "✓ Tag ${GITHUB_REF_NAME} signature verified."
+
+      - name: Filter changed component paths on main push
+        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+        uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+        id: paths
+        with:
+          filters: |
+            web:
+              - 'src/**'
+              - 'public/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'next.config.ts'
+              - 'Dockerfile'
+              - '.dockerignore'
+              - 'tsconfig.json'
+              - 'postcss.config.mjs'
+              - 'components.json'
+              - 'next-env.d.ts'
+            mobile:
+              - 'mobile/**'
+            backup:
+              - 'backup/**'
+            infra:
+              - 'supabase/**'
+              - 'workers/**'
+
+      - name: Determine release plan & component versions
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+          PATH_WEB: ${{ steps.paths.outputs.web || 'false' }}
+          PATH_MOBILE: ${{ steps.paths.outputs.mobile || 'false' }}
+          PATH_BACKUP: ${{ steps.paths.outputs.backup || 'false' }}
+          PATH_INFRA: ${{ steps.paths.outputs.infra || 'false' }}
+          INPUT_WEB: ${{ github.event.inputs.build_web || 'false' }}
+          INPUT_MOBILE: ${{ github.event.inputs.build_mobile || 'false' }}
+          INPUT_BACKUP: ${{ github.event.inputs.build_backup || 'false' }}
+        run: |
+          set -euo pipefail
+
+          WEB_VER=$(node -p "require('./package.json').version")
+          MOBILE_VER=$(grep -E '^version:' mobile/pubspec.yaml | head -n1 | sed -E 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
+          BACKUP_VER=$(tr -d '[:space:]' < backup/VERSION)
+
+          echo "Repository versions: web=${WEB_VER}, mobile=${MOBILE_VER}, backup=${BACKUP_VER}"
+          echo "web_version=${WEB_VER}" >> "$GITHUB_OUTPUT"
+          echo "mobile_version=${MOBILE_VER}" >> "$GITHUB_OUTPUT"
+          echo "backup_version=${BACKUP_VER}" >> "$GITHUB_OUTPUT"
+
+          BUILD_WEB=false
+          BUILD_MOBILE=false
+          BUILD_BACKUP=false
+          DEPLOY_INFRA=false
+
+          if [ "$IS_TAG" = "true" ]; then
+            case "$REF_NAME" in
+              web-v*)
+                TAG_VER="${REF_NAME#web-v}"
+                if [ "$TAG_VER" != "$WEB_VER" ]; then
+                  echo "::error::Tag ${REF_NAME} does not match package.json version (${WEB_VER})."
+                  exit 1
+                fi
+                BUILD_WEB=true
+                DEPLOY_INFRA=true
+                ;;
+              mobile-v*)
+                TAG_VER="${REF_NAME#mobile-v}"
+                if [ "$TAG_VER" != "$MOBILE_VER" ]; then
+                  echo "::error::Tag ${REF_NAME} does not match mobile/pubspec.yaml version (${MOBILE_VER})."
+                  exit 1
+                fi
+                BUILD_MOBILE=true
+                ;;
+              backup-v*)
+                TAG_VER="${REF_NAME#backup-v}"
+                if [ "$TAG_VER" != "$BACKUP_VER" ]; then
+                  echo "::error::Tag ${REF_NAME} does not match backup/VERSION (${BACKUP_VER})."
+                  exit 1
+                fi
+                BUILD_BACKUP=true
+                ;;
+              *)
+                echo "::error::Unsupported component tag pattern: ${REF_NAME}"
+                exit 1
+                ;;
+            esac
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            BUILD_WEB="$INPUT_WEB"
+            BUILD_MOBILE="$INPUT_MOBILE"
+            BUILD_BACKUP="$INPUT_BACKUP"
+            if [ "$BUILD_WEB" = "true" ]; then
+              DEPLOY_INFRA=true
+            fi
+          else
+            # push to main
+            COMMIT_MSG=$(git log -1 --format=%B)
+            if echo "$COMMIT_MSG" | grep -qiE '\[(skip release|manual-release)\]'; then
+              echo "ℹ️ Release skipped due to [skip release] / [manual-release] marker."
+            else
+              if [ "$PATH_WEB" = "true" ]; then
+                if git rev-parse -q --verify "refs/tags/web-v${WEB_VER}" >/dev/null 2>&1; then
+                  echo "ℹ️ Tag web-v${WEB_VER} already exists; skipping auto-release for Web."
+                else
+                  BUILD_WEB=true
+                fi
+              fi
+
+              if [ "$PATH_MOBILE" = "true" ]; then
+                if git rev-parse -q --verify "refs/tags/mobile-v${MOBILE_VER}" >/dev/null 2>&1; then
+                  echo "ℹ️ Tag mobile-v${MOBILE_VER} already exists; skipping auto-release for Mobile."
+                else
+                  BUILD_MOBILE=true
+                fi
+              fi
+
+              if [ "$PATH_BACKUP" = "true" ]; then
+                if git rev-parse -q --verify "refs/tags/backup-v${BACKUP_VER}" >/dev/null 2>&1; then
+                  echo "ℹ️ Tag backup-v${BACKUP_VER} already exists; skipping auto-release for Backup."
+                else
+                  BUILD_BACKUP=true
+                fi
+              fi
+            fi
+
+            if [ "$PATH_INFRA" = "true" ] || [ "$BUILD_WEB" = "true" ]; then
+              DEPLOY_INFRA=true
+            fi
+          fi
+
+          echo "Release plan: build_web=${BUILD_WEB}, build_mobile=${BUILD_MOBILE}, build_backup=${BUILD_BACKUP}, deploy_infra=${DEPLOY_INFRA}"
+          echo "build_web=${BUILD_WEB}" >> "$GITHUB_OUTPUT"
+          echo "build_mobile=${BUILD_MOBILE}" >> "$GITHUB_OUTPUT"
+          echo "build_backup=${BUILD_BACKUP}" >> "$GITHUB_OUTPUT"
+          echo "deploy_infra=${DEPLOY_INFRA}" >> "$GITHUB_OUTPUT"
+
   # ────────────────────────────────────────────────────────────────────────────
   # Job 1: Build Web Next.js Docker Image
   # ────────────────────────────────────────────────────────────────────────────
   build-web:
     name: Build Web Docker Image
     needs: guard
+    if: needs.guard.outputs.build_web == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -56,364 +277,7 @@ jobs:
     env:
       INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
       INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
-
-      - name: Login to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Fetch build-time variables from Infisical (Unmasked)
-        if: env.INFISICAL_CLIENT_ID != '' && env.INFISICAL_CLIENT_SECRET != ''
-        env:
-          INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
-          INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
-          INFISICAL_PROJECT_SLUG: ${{ secrets.INFISICAL_PROJECT_SLUG || secrets.INFISICAL_PROJECT_ID }}
-          INFISICAL_ENV_SLUG: "prod"
-          INFISICAL_SECRET_PATH: "/build-time"
-        run: node scripts/fetch-build-time-vars.js
-        continue-on-error: true # Gracefully fallback to GitHub native sync variables if action credentials aren't populated yet
-
-      - name: Synchronize workspace versions
-        env:
-          TARGET_VERSION: ${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION }}
-        run: |
-          node scripts/sync-version.js "${TARGET_VERSION}"
-
-      - name: Prepare derived values
-        id: prep
-        env:
-          REPO: ${{ github.repository }}
-          REPO_OWNER: ${{ github.repository_owner }}
-          NEXT_PUBLIC_APP_DOMAIN: ${{ env.NEXT_PUBLIC_APP_DOMAIN || vars.NEXT_PUBLIC_APP_DOMAIN }}
-          ALLOW_APP_DOMAIN_LOCALHOST_FALLBACK: ${{ env.ALLOW_APP_DOMAIN_LOCALHOST_FALLBACK || vars.ALLOW_APP_DOMAIN_LOCALHOST_FALLBACK }}
-          NEXT_PUBLIC_BACKEND_URL: ${{ env.NEXT_PUBLIC_BACKEND_URL || vars.NEXT_PUBLIC_BACKEND_URL }}
-          EVENT_NAME: ${{ github.event_name }}
-          BUILD_ARM64: ${{ github.event.inputs.build_arm64 }}
-          HEAD_COMMIT_TIMESTAMP: ${{ github.event.head_commit.timestamp }}
-        run: |
-          # Set APP_DOMAIN with validation; avoid silent localhost fallback for real releases
-          APP_DOMAIN="${NEXT_PUBLIC_APP_DOMAIN:-}"
-          if [ -z "$APP_DOMAIN" ] || [ "$APP_DOMAIN" = "null" ]; then
-            # For non-push events, allow localhost fallback only with explicit opt-in
-            if [ "${ALLOW_APP_DOMAIN_LOCALHOST_FALLBACK:-}" != "true" ]; then
-              echo "::warning::NEXT_PUBLIC_APP_DOMAIN (repo variable) is not configured. Falling back to APP_DOMAIN=localhost."
-              echo "::warning::To explicitly allow this fallback without warnings, set vars.ALLOW_APP_DOMAIN_LOCALHOST_FALLBACK=true."
-            fi
-            APP_DOMAIN="localhost"
-          fi
-          echo "APP_DOMAIN=${APP_DOMAIN}" >> $GITHUB_ENV
-
-          # Derive BACKEND_URL if not set
-          BACKEND_URL="${NEXT_PUBLIC_BACKEND_URL:-}"
-          if [ -z "$BACKEND_URL" ] || [ "$BACKEND_URL" = "null" ]; then
-             if [ "$APP_DOMAIN" = "localhost" ]; then
-               BACKEND_URL="http://localhost:3000"
-             else
-               BACKEND_URL="https://${APP_DOMAIN}"
-             fi
-          fi
-          echo "BACKEND_URL=${BACKEND_URL}" >> $GITHUB_ENV
-          IMAGE_NAME=$(echo "$REPO" | cut -d'/' -f2 | tr '[:upper:]' '[:lower:]')
-          echo "image_name=${IMAGE_NAME}" >> $GITHUB_OUTPUT
-
-          # Debug: Show what will be used
-          echo "🐳 Image name: ${IMAGE_NAME}"
-          echo "   Full path: ghcr.io/${REPO_OWNER}/${IMAGE_NAME}"
-
-          # Determine build platforms
-          # Default to amd64 for faster, more reliable release builds.
-          # ARM64 remains available as an explicit manual opt-in.
-          if [ "${EVENT_NAME}" == "push" ]; then
-            PLATFORMS="linux/amd64"
-            echo "📦 Main push detected - building amd64 only"
-          elif [ "${EVENT_NAME}" == "workflow_dispatch" ]; then
-            if [ "${BUILD_ARM64}" == "true" ]; then
-              PLATFORMS="linux/amd64,linux/arm64"
-              echo "📦 Manual dispatch with ARM64 enabled"
-            else
-              PLATFORMS="linux/amd64"
-              echo "📦 Manual dispatch - AMD64 only (faster build)"
-            fi
-          else
-            # Default fallback
-            PLATFORMS="linux/amd64"
-          fi
-          echo "platforms=${PLATFORMS}" >> $GITHUB_OUTPUT
-          echo "  Build platforms: ${PLATFORMS}"
-
-          echo "app_url=https://${APP_DOMAIN}" >> $GITHUB_OUTPUT
-          echo "sitemap_url=https://${APP_DOMAIN}/sitemap.xml" >> $GITHUB_OUTPUT
-          echo "app_email=@${APP_DOMAIN}" >> $GITHUB_OUTPUT
-          echo "legal_email=legal@${APP_DOMAIN}" >> $GITHUB_OUTPUT
-          # Use a consistent timestamp for reproducibility
-          TIMESTAMP="${HEAD_COMMIT_TIMESTAMP:-}"
-          if [ -z "$TIMESTAMP" ] || [ "$TIMESTAMP" == "null" ]; then
-            TIMESTAMP=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
-          fi
-          echo "created=$TIMESTAMP" >> $GITHUB_OUTPUT
-
-          # SOURCE_DATE_EPOCH: use the Unix timestamp of the checked-out commit.
-          # This makes Docker layer timestamps deterministic per commit.
-          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-          echo "source_date_epoch=${SOURCE_DATE_EPOCH}" >> $GITHUB_OUTPUT
-          echo "🕒 SOURCE_DATE_EPOCH: ${SOURCE_DATE_EPOCH}"
-
-      - name: Build & push Docker image
-        id: build-push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
-        env:
-          DOCKER_BUILD_RECORD_UPLOAD: false
-        with:
-          context: .
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}:${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}:${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION || 'latest' }}
-            ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}:latest
-          secrets: |
-            sentry_token=${{ env.SENTRY_AUTH_TOKEN || secrets.SENTRY_AUTH_TOKEN }}
-          platforms: ${{ steps.prep.outputs.platforms }}
-          # Enable layer caching for faster builds
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          build-args: |
-            APP_COMMIT_SHA=${{ github.sha }}
-            SOURCE_DATE_EPOCH=${{ steps.prep.outputs.source_date_epoch }}
-            NEXT_PUBLIC_BACKEND_URL=${{ env.NEXT_PUBLIC_BACKEND_URL || vars.NEXT_PUBLIC_BACKEND_URL }}
-            NEXT_PUBLIC_SUPABASE_URL=${{ env.NEXT_PUBLIC_SUPABASE_URL || vars.NEXT_PUBLIC_SUPABASE_URL }}
-            NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=${{ env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
-            NEXT_PUBLIC_SUPABASE_CF_PROXY_URL=${{ env.NEXT_PUBLIC_SUPABASE_CF_PROXY_URL || vars.NEXT_PUBLIC_SUPABASE_CF_PROXY_URL }}
-            NEXT_PUBLIC_SUPABASE_AWS_PROXY_URL=${{ env.NEXT_PUBLIC_SUPABASE_AWS_PROXY_URL || vars.NEXT_PUBLIC_SUPABASE_AWS_PROXY_URL }}
-            NEXT_PUBLIC_GITHUB_URL=${{ env.NEXT_PUBLIC_GITHUB_URL || vars.NEXT_PUBLIC_GITHUB_URL }}
-            NEXT_PUBLIC_SENTRY_DSN=${{ env.NEXT_PUBLIC_SENTRY_DSN || vars.NEXT_PUBLIC_SENTRY_DSN }}
-            NEXT_PUBLIC_TURNSTILE_SITE_KEY=${{ env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
-            NEXT_PUBLIC_GA_ID=${{ env.NEXT_PUBLIC_GA_ID || vars.NEXT_PUBLIC_GA_ID }}
-            NEXT_PUBLIC_ANDROID_PACKAGE_NAME=${{ env.NEXT_PUBLIC_ANDROID_PACKAGE_NAME || vars.NEXT_PUBLIC_ANDROID_PACKAGE_NAME }}
-            NEXT_PUBLIC_ANDROID_SHA256_FINGERPRINTS=${{ env.NEXT_PUBLIC_ANDROID_SHA256_FINGERPRINTS || vars.NEXT_PUBLIC_ANDROID_SHA256_FINGERPRINTS }}
-            SENTRY_ORG=${{ env.SENTRY_ORG || vars.SENTRY_ORG }}
-            SENTRY_PROJECT=${{ env.SENTRY_PROJECT || vars.SENTRY_PROJECT }}
-            NEXT_PUBLIC_APP_NAME=${{ env.NEXT_PUBLIC_APP_NAME || vars.NEXT_PUBLIC_APP_NAME }}
-            NEXT_PUBLIC_APP_VERSION=${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION || 'latest' }}
-            MIN_APP_VERSION=${{ env.MIN_APP_VERSION || vars.MIN_APP_VERSION || 'latest' }}
-            NEXT_PUBLIC_APP_DOMAIN=${{ env.NEXT_PUBLIC_APP_DOMAIN || vars.NEXT_PUBLIC_APP_DOMAIN }}
-            NEXT_PUBLIC_AUTHOR_NAME=${{ env.NEXT_PUBLIC_AUTHOR_NAME || vars.NEXT_PUBLIC_AUTHOR_NAME }}
-            NEXT_PUBLIC_AUTHOR_URL=${{ env.NEXT_PUBLIC_AUTHOR_URL || vars.NEXT_PUBLIC_AUTHOR_URL }}
-            NEXT_PUBLIC_APP_URL=${{ steps.prep.outputs.app_url }}
-            NEXT_PUBLIC_SITEMAP_URL=${{ steps.prep.outputs.sitemap_url }}
-            NEXT_PUBLIC_APP_EMAIL=${{ steps.prep.outputs.app_email }}
-            NEXT_PUBLIC_LEGAL_EMAIL=${{ steps.prep.outputs.legal_email }}
-            NEXT_PUBLIC_DONATE_URL=${{ env.NEXT_PUBLIC_DONATE_URL || vars.NEXT_PUBLIC_DONATE_URL }}
-            NEXT_PUBLIC_DEFAULT_DOMAIN=${{ env.NEXT_PUBLIC_DEFAULT_DOMAIN || vars.NEXT_PUBLIC_DEFAULT_DOMAIN }}
-            NEXT_PUBLIC_ATTENDANCE_TARGET_MIN=${{ env.NEXT_PUBLIC_ATTENDANCE_TARGET_MIN || vars.NEXT_PUBLIC_ATTENDANCE_TARGET_MIN }}
-            NEXT_PUBLIC_SENTRY_REPLAY_RATE=${{ env.NEXT_PUBLIC_SENTRY_REPLAY_RATE || vars.NEXT_PUBLIC_SENTRY_REPLAY_RATE }}
-            NEXT_PUBLIC_FORCE_STRICT_CSP=${{ env.NEXT_PUBLIC_FORCE_STRICT_CSP || vars.NEXT_PUBLIC_FORCE_STRICT_CSP }}
-            GITHUB_REPOSITORY=${{ github.repository }}
-            GITHUB_RUN_ID=${{ github.run_id }}
-            GITHUB_RUN_NUMBER=${{ github.run_number }}
-            BUILD_TIMESTAMP=${{ steps.prep.outputs.created }}
-            AUDIT_STATUS=PASSED
-            SIGNATURE_STATUS=SLSA_PROVENANCE_GENERATED
-          labels: |
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.created=${{ steps.prep.outputs.created }}
-            org.opencontainers.image.version=${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION || 'latest' }}
-
-      # Attest build provenance for web image
-      - name: Attest Build Provenance (Web Image)
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
-        with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}
-          subject-digest: ${{ steps.build-push.outputs.digest }}
-          push-to-registry: true
-
-      # Download SLSA provenance attestation for OpenSSF Scorecard
-      - name: Download SLSA provenance attestation
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-
-          echo "=== Downloading SLSA Provenance Attestation ==="
-
-          # Retry logic: attestation may take a moment to be available
-          MAX_ATTEMPTS=5
-          ATTEMPT=1
-          SLEEP_TIME=10
-
-          while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
-            echo "Attempt $ATTEMPT of $MAX_ATTEMPTS..."
-
-            if gh attestation download \
-              oci://ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}@${{ steps.build-push.outputs.digest }} \
-              --owner ${{ github.repository_owner }}; then
-              shopt -s nullglob
-              digest_files=(sha256*.jsonl)
-              if [ ${#digest_files[@]} -gt 0 ]; then
-                DIGEST_FILE="${digest_files[0]}"
-              else
-                DIGEST_FILE=""
-              fi
-              if [ -n "$DIGEST_FILE" ]; then
-                mv "$DIGEST_FILE" provenance.intoto.jsonl
-                echo "✓ SLSA provenance attestation downloaded successfully"
-                ls -lh provenance.intoto.jsonl
-                exit 0
-              else
-                echo "⚠ Could not find downloaded attestation file"
-                echo "Current directory contents:"
-                ls -la
-                echo "Waiting ${SLEEP_TIME}s before retry..."
-                sleep $SLEEP_TIME
-                ATTEMPT=$((ATTEMPT + 1))
-                continue
-              fi
-            else
-              echo "⚠ Download failed, waiting ${SLEEP_TIME}s before retry..."
-              sleep $SLEEP_TIME
-              ATTEMPT=$((ATTEMPT + 1))
-            fi
-          done
-
-          echo "❌ Failed to download attestation after $MAX_ATTEMPTS attempts"
-          exit 1
-
-      # Generate SBOM for Web Image
-      - name: Generate SBOM (Web Image)
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c
-        with:
-          image: ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}@${{ steps.build-push.outputs.digest }}
-          format: cyclonedx-json
-          output-file: sbom.json
-
-      # Attest SBOM for Web Image
-      - name: Attest SBOM (Web Image)
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}
-          subject-digest: ${{ steps.build-push.outputs.digest }}
-          predicate-type: "https://cyclonedx.org/bom"
-          predicate-path: sbom.json
-          push-to-registry: true
-
-      # Sign web image with cosign (keyless signing using OIDC)
-      - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
-
-      - name: Authenticate cosign with registry
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          set +x
-          echo "${GH_TOKEN}" | cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
-
-      - name: Sign web image (keyless)
-        env:
-          COSIGN_YES: "true"
-          IMAGE_URI: ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}@${{ steps.build-push.outputs.digest }}
-        run: |
-          set -euo pipefail
-
-          echo "=== Cosign Web Image Signing ==="
-          VERSION="${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION || 'latest' }}"
-          echo "Signing Web Image: ${IMAGE_URI}"
-          timeout 300 cosign sign \
-            -a "repo=${{ github.repository }}" \
-            -a "workflow=${{ github.workflow }}" \
-            -a "ref=${{ github.ref }}" \
-            -a "version=${VERSION}" \
-            "${IMAGE_URI}" || {
-              echo "ERROR: Cosign web image signing failed or timed out"
-              exit 1
-            }
-
-          echo "✓ Web container image signed successfully"
-          cosign triangulate "${IMAGE_URI}"
-
-      - name: Verify web image signature
-        env:
-          IMAGE_URI: ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}@${{ steps.build-push.outputs.digest }}
-        run: |
-          set -euo pipefail
-
-          echo "Verifying web image signature..."
-          cosign verify \
-            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/.github/workflows/" \
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-            "${IMAGE_URI}"
-
-          echo "✓ Web container image signature verified"
-
-      # Sign Web SBOM file
-      - name: Sign Web SBOM artifact
-        run: |
-          set -euo pipefail
-
-          echo "=== Signing Web SBOM ==="
-          timeout 60 cosign sign-blob --yes \
-            --bundle sbom.json.bundle \
-            sbom.json || {
-              echo "ERROR: Web SBOM signing failed or timed out"
-              exit 1
-            }
-
-          echo "✓ Web SBOM signed successfully"
-
-      # Generate SHA256 checksums (after all web artifacts are created)
-      - name: Generate web checksums
-        run: |
-          echo "# Web Release Artifact Checksums" > web-checksums.txt
-          echo "" >> web-checksums.txt
-          echo "## Web SBOM" >> web-checksums.txt
-          sha256sum sbom.json >> web-checksums.txt
-          echo "" >> web-checksums.txt
-          echo "## Web Signature Bundle" >> web-checksums.txt
-          sha256sum sbom.json.bundle >> web-checksums.txt
-          echo "" >> web-checksums.txt
-          echo "## SLSA Provenance Attestation" >> web-checksums.txt
-          sha256sum provenance.intoto.jsonl >> web-checksums.txt
-          echo "" >> web-checksums.txt
-          echo "Generated at: $(date -u +'%Y-%m-%d %H:%M:%S UTC')" >> web-checksums.txt
-          echo "" >> web-checksums.txt
-          cat web-checksums.txt
-
-      # Upload artifacts for the release job
-      - name: Upload web release artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: web-release-artifacts
-          path: |
-            sbom.json
-            sbom.json.bundle
-            web-checksums.txt
-            provenance.intoto.jsonl
-
-  # ────────────────────────────────────────────────────────────────────────────
-  # Job 2: Build Database Backup Runner Docker Image
-  # ────────────────────────────────────────────────────────────────────────────
-  build-backup:
-    name: Build Backup Runner Docker Image
-    needs: guard
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      attestations: write
-    outputs:
-      backup_image_digest: ${{ steps.build-push-backup.outputs.digest }}
-    env:
-      INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
-      INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
+      WEB_VERSION: ${{ needs.guard.outputs.web_version }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -439,11 +303,272 @@ jobs:
         run: node scripts/fetch-build-time-vars.js
         continue-on-error: true
 
-      - name: Synchronize workspace versions
+      - name: Prepare derived values
+        id: prep
         env:
-          TARGET_VERSION: ${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION }}
+          REPO: ${{ github.repository }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          NEXT_PUBLIC_APP_DOMAIN: ${{ env.NEXT_PUBLIC_APP_DOMAIN || vars.NEXT_PUBLIC_APP_DOMAIN }}
+          ALLOW_APP_DOMAIN_LOCALHOST_FALLBACK: ${{ env.ALLOW_APP_DOMAIN_LOCALHOST_FALLBACK || vars.ALLOW_APP_DOMAIN_LOCALHOST_FALLBACK }}
+          NEXT_PUBLIC_BACKEND_URL: ${{ env.NEXT_PUBLIC_BACKEND_URL || vars.NEXT_PUBLIC_BACKEND_URL }}
+          EVENT_NAME: ${{ github.event_name }}
+          BUILD_ARM64: ${{ github.event.inputs.build_arm64 }}
+          HEAD_COMMIT_TIMESTAMP: ${{ github.event.head_commit.timestamp }}
         run: |
-          node scripts/sync-version.js "${TARGET_VERSION}"
+          APP_DOMAIN="${NEXT_PUBLIC_APP_DOMAIN:-}"
+          if [ -z "$APP_DOMAIN" ] || [ "$APP_DOMAIN" = "null" ]; then
+            if [ "${ALLOW_APP_DOMAIN_LOCALHOST_FALLBACK:-}" != "true" ]; then
+              echo "::warning::NEXT_PUBLIC_APP_DOMAIN is not configured. Falling back to APP_DOMAIN=localhost."
+            fi
+            APP_DOMAIN="localhost"
+          fi
+          echo "APP_DOMAIN=${APP_DOMAIN}" >> $GITHUB_ENV
+
+          BACKEND_URL="${NEXT_PUBLIC_BACKEND_URL:-}"
+          if [ -z "$BACKEND_URL" ] || [ "$BACKEND_URL" = "null" ]; then
+            if [ "$APP_DOMAIN" = "localhost" ]; then
+              BACKEND_URL="http://localhost:3000"
+            else
+              BACKEND_URL="https://${APP_DOMAIN}"
+            fi
+          fi
+          echo "BACKEND_URL=${BACKEND_URL}" >> $GITHUB_ENV
+
+          IMAGE_NAME=$(echo "$REPO" | cut -d'/' -f2 | tr '[:upper:]' '[:lower:]')
+          echo "image_name=${IMAGE_NAME}" >> $GITHUB_OUTPUT
+
+          if [ "${EVENT_NAME}" == "workflow_dispatch" ] && [ "${BUILD_ARM64}" == "true" ]; then
+            PLATFORMS="linux/amd64,linux/arm64"
+          else
+            PLATFORMS="linux/amd64"
+          fi
+          echo "platforms=${PLATFORMS}" >> $GITHUB_OUTPUT
+
+          echo "app_url=https://${APP_DOMAIN}" >> $GITHUB_OUTPUT
+          echo "sitemap_url=https://${APP_DOMAIN}/sitemap.xml" >> $GITHUB_OUTPUT
+          echo "app_email=@${APP_DOMAIN}" >> $GITHUB_OUTPUT
+          echo "legal_email=legal@${APP_DOMAIN}" >> $GITHUB_OUTPUT
+
+          TIMESTAMP="${HEAD_COMMIT_TIMESTAMP:-}"
+          if [ -z "$TIMESTAMP" ] || [ "$TIMESTAMP" == "null" ]; then
+            TIMESTAMP=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          fi
+          echo "created=$TIMESTAMP" >> $GITHUB_OUTPUT
+
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          echo "source_date_epoch=${SOURCE_DATE_EPOCH}" >> $GITHUB_OUTPUT
+
+      - name: Build & push Docker image
+        id: build-push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}:${{ env.WEB_VERSION }}
+            ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}:latest
+          secrets: |
+            sentry_token=${{ env.SENTRY_AUTH_TOKEN || secrets.SENTRY_AUTH_TOKEN }}
+          platforms: ${{ steps.prep.outputs.platforms }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            APP_COMMIT_SHA=${{ github.sha }}
+            APP_VERSION=${{ env.WEB_VERSION }}
+            SOURCE_DATE_EPOCH=${{ steps.prep.outputs.source_date_epoch }}
+            NEXT_PUBLIC_BACKEND_URL=${{ env.NEXT_PUBLIC_BACKEND_URL || vars.NEXT_PUBLIC_BACKEND_URL }}
+            NEXT_PUBLIC_SUPABASE_URL=${{ env.NEXT_PUBLIC_SUPABASE_URL || vars.NEXT_PUBLIC_SUPABASE_URL }}
+            NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=${{ env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+            NEXT_PUBLIC_SUPABASE_CF_PROXY_URL=${{ env.NEXT_PUBLIC_SUPABASE_CF_PROXY_URL || vars.NEXT_PUBLIC_SUPABASE_CF_PROXY_URL }}
+            NEXT_PUBLIC_SUPABASE_AWS_PROXY_URL=${{ env.NEXT_PUBLIC_SUPABASE_AWS_PROXY_URL || vars.NEXT_PUBLIC_SUPABASE_AWS_PROXY_URL }}
+            NEXT_PUBLIC_GITHUB_URL=${{ env.NEXT_PUBLIC_GITHUB_URL || vars.NEXT_PUBLIC_GITHUB_URL }}
+            NEXT_PUBLIC_SENTRY_DSN=${{ env.NEXT_PUBLIC_SENTRY_DSN || vars.NEXT_PUBLIC_SENTRY_DSN }}
+            NEXT_PUBLIC_TURNSTILE_SITE_KEY=${{ env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
+            NEXT_PUBLIC_GA_ID=${{ env.NEXT_PUBLIC_GA_ID || vars.NEXT_PUBLIC_GA_ID }}
+            NEXT_PUBLIC_ANDROID_PACKAGE_NAME=${{ env.NEXT_PUBLIC_ANDROID_PACKAGE_NAME || vars.NEXT_PUBLIC_ANDROID_PACKAGE_NAME }}
+            NEXT_PUBLIC_ANDROID_SHA256_FINGERPRINTS=${{ env.NEXT_PUBLIC_ANDROID_SHA256_FINGERPRINTS || vars.NEXT_PUBLIC_ANDROID_SHA256_FINGERPRINTS }}
+            SENTRY_ORG=${{ env.SENTRY_ORG || vars.SENTRY_ORG }}
+            SENTRY_PROJECT=${{ env.SENTRY_PROJECT || vars.SENTRY_PROJECT }}
+            NEXT_PUBLIC_APP_DOMAIN=${{ env.NEXT_PUBLIC_APP_DOMAIN || vars.NEXT_PUBLIC_APP_DOMAIN }}
+            NEXT_PUBLIC_AUTHOR_NAME=${{ env.NEXT_PUBLIC_AUTHOR_NAME || vars.NEXT_PUBLIC_AUTHOR_NAME }}
+            NEXT_PUBLIC_AUTHOR_URL=${{ env.NEXT_PUBLIC_AUTHOR_URL || vars.NEXT_PUBLIC_AUTHOR_URL }}
+            NEXT_PUBLIC_APP_URL=${{ steps.prep.outputs.app_url }}
+            NEXT_PUBLIC_SITEMAP_URL=${{ steps.prep.outputs.sitemap_url }}
+            NEXT_PUBLIC_APP_EMAIL=${{ steps.prep.outputs.app_email }}
+            NEXT_PUBLIC_LEGAL_EMAIL=${{ steps.prep.outputs.legal_email }}
+            NEXT_PUBLIC_DONATE_URL=${{ env.NEXT_PUBLIC_DONATE_URL || vars.NEXT_PUBLIC_DONATE_URL }}
+            NEXT_PUBLIC_DEFAULT_DOMAIN=${{ env.NEXT_PUBLIC_DEFAULT_DOMAIN || vars.NEXT_PUBLIC_DEFAULT_DOMAIN }}
+            NEXT_PUBLIC_ATTENDANCE_TARGET_MIN=${{ env.NEXT_PUBLIC_ATTENDANCE_TARGET_MIN || vars.NEXT_PUBLIC_ATTENDANCE_TARGET_MIN }}
+            NEXT_PUBLIC_SENTRY_REPLAY_RATE=${{ env.NEXT_PUBLIC_SENTRY_REPLAY_RATE || vars.NEXT_PUBLIC_SENTRY_REPLAY_RATE }}
+            NEXT_PUBLIC_FORCE_STRICT_CSP=${{ env.NEXT_PUBLIC_FORCE_STRICT_CSP || vars.NEXT_PUBLIC_FORCE_STRICT_CSP }}
+            GITHUB_REPOSITORY=${{ github.repository }}
+            GITHUB_RUN_ID=${{ github.run_id }}
+            GITHUB_RUN_NUMBER=${{ github.run_number }}
+            BUILD_TIMESTAMP=${{ steps.prep.outputs.created }}
+            AUDIT_STATUS=PASSED
+            SIGNATURE_STATUS=SLSA_PROVENANCE_GENERATED
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.created=${{ steps.prep.outputs.created }}
+            org.opencontainers.image.version=${{ env.WEB_VERSION }}
+
+      - name: Attest Build Provenance (Web Image)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}
+          subject-digest: ${{ steps.build-push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Download SLSA provenance attestation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          MAX_ATTEMPTS=5
+          ATTEMPT=1
+          SLEEP_TIME=10
+
+          while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
+            echo "Attempt $ATTEMPT of $MAX_ATTEMPTS..."
+            if gh attestation download \
+              oci://ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}@${{ steps.build-push.outputs.digest }} \
+              --owner ${{ github.repository_owner }}; then
+              shopt -s nullglob
+              digest_files=(sha256*.jsonl)
+              if [ ${#digest_files[@]} -gt 0 ]; then
+                mv "${digest_files[0]}" provenance.intoto.jsonl
+                echo "✓ SLSA provenance attestation downloaded"
+                exit 0
+              fi
+            fi
+            sleep $SLEEP_TIME
+            ATTEMPT=$((ATTEMPT + 1))
+          done
+
+          echo "❌ Failed to download attestation after $MAX_ATTEMPTS attempts"
+          exit 1
+
+      - name: Generate SBOM (Web Image)
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c
+        with:
+          image: ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}@${{ steps.build-push.outputs.digest }}
+          format: cyclonedx-json
+          output-file: sbom.json
+
+      - name: Attest SBOM (Web Image)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}
+          subject-digest: ${{ steps.build-push.outputs.digest }}
+          predicate-type: "https://cyclonedx.org/bom"
+          predicate-path: sbom.json
+          push-to-registry: true
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+
+      - name: Authenticate cosign with registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +x
+          echo "${GH_TOKEN}" | cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Sign web image (keyless)
+        env:
+          COSIGN_YES: "true"
+          IMAGE_URI: ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}@${{ steps.build-push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          timeout 300 cosign sign \
+            -a "repo=${{ github.repository }}" \
+            -a "workflow=${{ github.workflow }}" \
+            -a "ref=${{ github.ref }}" \
+            -a "version=${WEB_VERSION}" \
+            "${IMAGE_URI}"
+          cosign triangulate "${IMAGE_URI}"
+
+      - name: Verify web image signature
+        env:
+          IMAGE_URI: ghcr.io/${{ github.repository_owner }}/${{ steps.prep.outputs.image_name }}@${{ steps.build-push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign verify \
+            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/.github/workflows/" \
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
+            "${IMAGE_URI}"
+
+      - name: Sign Web SBOM artifact
+        run: |
+          set -euo pipefail
+          timeout 60 cosign sign-blob --yes \
+            --bundle sbom.json.bundle \
+            sbom.json
+
+      - name: Generate web checksums
+        run: |
+          {
+            echo "# Web Release Artifact Checksums"
+            echo ""
+            echo "## Web SBOM"
+            sha256sum sbom.json
+            echo ""
+            echo "## Web Signature Bundle"
+            sha256sum sbom.json.bundle
+            echo ""
+            echo "## SLSA Provenance Attestation"
+            sha256sum provenance.intoto.jsonl
+            echo ""
+            echo "Generated at: $(date -u +'%Y-%m-%d %H:%M:%S UTC')"
+          } > web-checksums.txt
+
+      - name: Upload web release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: web-release-artifacts
+          path: |
+            sbom.json
+            sbom.json.bundle
+            web-checksums.txt
+            provenance.intoto.jsonl
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Job 2: Build Database Backup Runner Docker Image
+  # ────────────────────────────────────────────────────────────────────────────
+  build-backup:
+    name: Build Backup Runner Docker Image
+    needs: guard
+    if: needs.guard.outputs.build_backup == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      backup_image_digest: ${{ steps.build-push-backup.outputs.digest }}
+      platforms: ${{ steps.prep.outputs.platforms }}
+    env:
+      BACKUP_VERSION: ${{ needs.guard.outputs.backup_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Prepare derived values
         id: prep
@@ -452,14 +577,8 @@ jobs:
           BUILD_ARM64: ${{ github.event.inputs.build_arm64 }}
           HEAD_COMMIT_TIMESTAMP: ${{ github.event.head_commit.timestamp }}
         run: |
-          if [ "${EVENT_NAME}" == "push" ]; then
-            PLATFORMS="linux/amd64"
-          elif [ "${EVENT_NAME}" == "workflow_dispatch" ]; then
-            if [ "${BUILD_ARM64}" == "true" ]; then
-              PLATFORMS="linux/amd64,linux/arm64"
-            else
-              PLATFORMS="linux/amd64"
-            fi
+          if [ "${EVENT_NAME}" == "workflow_dispatch" ] && [ "${BUILD_ARM64}" == "true" ]; then
+            PLATFORMS="linux/amd64,linux/arm64"
           else
             PLATFORMS="linux/amd64"
           fi
@@ -482,7 +601,7 @@ jobs:
           push: true
           tags: |
             ghcr.io/${{ github.repository_owner }}/ghostclass-backup:${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/ghostclass-backup:${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION || 'latest' }}
+            ghcr.io/${{ github.repository_owner }}/ghostclass-backup:${{ env.BACKUP_VERSION }}
             ghcr.io/${{ github.repository_owner }}/ghostclass-backup:latest
           platforms: ${{ steps.prep.outputs.platforms }}
           cache-from: type=gha
@@ -493,9 +612,8 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.created=${{ steps.prep.outputs.created }}
-            org.opencontainers.image.version=${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION || 'latest' }}
+            org.opencontainers.image.version=${{ env.BACKUP_VERSION }}
 
-      # Attest build provenance for backup image
       - name: Attest Build Provenance (Backup Runner Image)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
@@ -503,7 +621,6 @@ jobs:
           subject-digest: ${{ steps.build-push-backup.outputs.digest }}
           push-to-registry: true
 
-      # Generate SBOM for Backup Runner Image
       - name: Generate SBOM (Backup Runner Image)
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c
         with:
@@ -511,7 +628,6 @@ jobs:
           format: cyclonedx-json
           output-file: ghostclass-backup-runner-sbom.json
 
-      # Attest SBOM for Backup Runner Image
       - name: Attest SBOM (Backup Runner Image)
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
@@ -521,7 +637,6 @@ jobs:
           predicate-path: ghostclass-backup-runner-sbom.json
           push-to-registry: true
 
-      # Sign backup image with cosign (keyless signing using OIDC)
       - name: Install cosign
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
 
@@ -539,21 +654,12 @@ jobs:
           BACKUP_IMAGE_URI: ghcr.io/${{ github.repository_owner }}/ghostclass-backup@${{ steps.build-push-backup.outputs.digest }}
         run: |
           set -euo pipefail
-
-          echo "=== Cosign Backup Runner Image Signing ==="
-          VERSION="${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION || 'latest' }}"
-          echo "Signing Backup Runner Image: ${BACKUP_IMAGE_URI}"
           timeout 300 cosign sign \
             -a "repo=${{ github.repository }}" \
             -a "workflow=${{ github.workflow }}" \
             -a "ref=${{ github.ref }}" \
-            -a "version=${VERSION}" \
-            "${BACKUP_IMAGE_URI}" || {
-              echo "ERROR: Cosign backup runner image signing failed or timed out"
-              exit 1
-            }
-
-          echo "✓ Backup runner container image signed successfully"
+            -a "version=${BACKUP_VERSION}" \
+            "${BACKUP_IMAGE_URI}"
           cosign triangulate "${BACKUP_IMAGE_URI}"
 
       - name: Verify backup runner image signature
@@ -561,46 +667,32 @@ jobs:
           BACKUP_IMAGE_URI: ghcr.io/${{ github.repository_owner }}/ghostclass-backup@${{ steps.build-push-backup.outputs.digest }}
         run: |
           set -euo pipefail
-
-          echo "Verifying backup runner image signature..."
           cosign verify \
             --certificate-identity-regexp="^https://github.com/${{ github.repository }}/.github/workflows/" \
             --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
             "${BACKUP_IMAGE_URI}"
 
-          echo "✓ Backup runner container image signature verified"
-
-      # Sign Backup SBOM file
       - name: Sign Backup Runner SBOM artifact
         run: |
           set -euo pipefail
-
-          echo "=== Signing Backup Runner SBOM ==="
           timeout 60 cosign sign-blob --yes \
             --bundle ghostclass-backup-runner-sbom.json.bundle \
-            ghostclass-backup-runner-sbom.json || {
-              echo "ERROR: Backup Runner SBOM signing failed or timed out"
-              exit 1
-            }
+            ghostclass-backup-runner-sbom.json
 
-          echo "✓ Backup Runner SBOM signed successfully"
-
-      # Generate SHA256 checksums (after all backup artifacts are created)
       - name: Generate backup runner checksums
         run: |
-          echo "# Backup Runner Release Artifact Checksums" > ghostclass-backup-runner-checksums.txt
-          echo "" >> ghostclass-backup-runner-checksums.txt
-          echo "## Backup Runner SBOM" >> ghostclass-backup-runner-checksums.txt
-          sha256sum ghostclass-backup-runner-sbom.json >> ghostclass-backup-runner-checksums.txt
-          echo "" >> ghostclass-backup-runner-checksums.txt
-          echo "## Backup Runner Signature Bundle" >> ghostclass-backup-runner-checksums.txt
-          sha256sum ghostclass-backup-runner-sbom.json.bundle >> ghostclass-backup-runner-checksums.txt
-          echo "" >> ghostclass-backup-runner-checksums.txt
-          echo "Generated at: $(date -u +'%Y-%m-%d %H:%M:%S UTC')" >> ghostclass-backup-runner-checksums.txt
-          echo "" >> ghostclass-backup-runner-checksums.txt
-          cat ghostclass-backup-runner-checksums.txt
+          {
+            echo "# Backup Runner Release Artifact Checksums"
+            echo ""
+            echo "## Backup Runner SBOM"
+            sha256sum ghostclass-backup-runner-sbom.json
+            echo ""
+            echo "## Backup Runner Signature Bundle"
+            sha256sum ghostclass-backup-runner-sbom.json.bundle
+            echo ""
+            echo "Generated at: $(date -u +'%Y-%m-%d %H:%M:%S UTC')"
+          } > ghostclass-backup-runner-checksums.txt
 
-      # Upload artifacts for the release job
       - name: Upload backup runner release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -610,9 +702,13 @@ jobs:
             ghostclass-backup-runner-sbom.json.bundle
             ghostclass-backup-runner-checksums.txt
 
+  # ────────────────────────────────────────────────────────────────────────────
+  # Job 3: Build Flutter Android APK & AAB
+  # ────────────────────────────────────────────────────────────────────────────
   build-mobile:
     name: Build Flutter Android
     needs: guard
+    if: needs.guard.outputs.build_mobile == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -621,6 +717,7 @@ jobs:
     env:
       INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
       INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
+      MOBILE_VERSION: ${{ needs.guard.outputs.mobile_version }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -652,13 +749,7 @@ jobs:
           INFISICAL_ENV_SLUG: "prod"
           INFISICAL_SECRET_PATH: "/build-time"
         run: node scripts/fetch-build-time-vars.js
-        continue-on-error: true # Gracefully fallback to GitHub native sync variables if action credentials aren't populated yet
-
-      - name: Synchronize workspace versions
-        env:
-          TARGET_VERSION: ${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION }}
-        run: |
-          node scripts/sync-version.js "${TARGET_VERSION}"
+        continue-on-error: true
 
       - name: Prepare mobile release paths
         id: mobile-prep
@@ -667,7 +758,7 @@ jobs:
 
           mkdir -p mobile/release-assets
 
-          echo "build_name=${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION || 'latest' }}" >> "$GITHUB_OUTPUT"
+          echo "build_name=${MOBILE_VERSION}" >> "$GITHUB_OUTPUT"
           echo "build_number=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
           BUILD_TIMESTAMP="${{ github.event.head_commit.timestamp }}"
@@ -676,7 +767,6 @@ jobs:
           fi
           echo "build_timestamp=${BUILD_TIMESTAMP}" >> "$GITHUB_OUTPUT"
 
-          # Derive APP_DOMAIN and BACKEND_URL
           APP_DOMAIN="${{ env.NEXT_PUBLIC_APP_DOMAIN || vars.NEXT_PUBLIC_APP_DOMAIN }}"
           if [ -z "$APP_DOMAIN" ] || [ "$APP_DOMAIN" = "null" ]; then
             APP_DOMAIN="localhost"
@@ -685,11 +775,11 @@ jobs:
 
           BACKEND_URL="${{ env.NEXT_PUBLIC_BACKEND_URL || vars.NEXT_PUBLIC_BACKEND_URL }}"
           if [ -z "$BACKEND_URL" ] || [ "$BACKEND_URL" = "null" ]; then
-             if [ "$APP_DOMAIN" = "localhost" ]; then
-               BACKEND_URL="http://localhost:3000"
-             else
-               BACKEND_URL="https://${APP_DOMAIN}"
-             fi
+            if [ "$APP_DOMAIN" = "localhost" ]; then
+              BACKEND_URL="http://localhost:3000"
+            else
+              BACKEND_URL="https://${APP_DOMAIN}"
+            fi
           fi
           echo "BACKEND_URL=${BACKEND_URL}" >> $GITHUB_ENV
 
@@ -749,13 +839,11 @@ jobs:
           mkdir -p app
           printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
 
-          # Derive dynamic API key directly from the decoded file if not set manually
           if [ -z "${FIREBASE_API_KEY_ANDROID:-}" ]; then
             DERIVED_KEY=$(jq -r '.client[0].api_key[0].current_key // empty' app/google-services.json)
             if [ -n "$DERIVED_KEY" ]; then
               echo "::add-mask::$DERIVED_KEY"
               echo "FIREBASE_API_KEY_ANDROID=$DERIVED_KEY" >> "$GITHUB_ENV"
-              echo "✓ Derived FIREBASE_API_KEY_ANDROID directly from google-services.json"
             fi
           fi
 
@@ -764,40 +852,27 @@ jobs:
             if [ -n "$DERIVED_PROJECT_ID" ]; then
               echo "::add-mask::$DERIVED_PROJECT_ID"
               echo "FIREBASE_PROJECT_ID=$DERIVED_PROJECT_ID" >> "$GITHUB_ENV"
-              echo "✓ Derived FIREBASE_PROJECT_ID directly from google-services.json"
             fi
           fi
 
           if [ -z "${FIREBASE_MESSAGING_SENDER_ID:-}" ]; then
             DERIVED_SENDER_ID=$(jq -r '.project_info.project_number // empty' app/google-services.json)
-            if [ -n "$DERIVED_SENDER_ID" ]; then
-              echo "FIREBASE_MESSAGING_SENDER_ID=$DERIVED_SENDER_ID" >> "$GITHUB_ENV"
-              echo "✓ Derived FIREBASE_MESSAGING_SENDER_ID directly from google-services.json"
-            fi
+            [ -n "$DERIVED_SENDER_ID" ] && echo "FIREBASE_MESSAGING_SENDER_ID=$DERIVED_SENDER_ID" >> "$GITHUB_ENV"
           fi
 
           if [ -z "${FIREBASE_STORAGE_BUCKET:-}" ]; then
             DERIVED_BUCKET=$(jq -r '.project_info.storage_bucket // empty' app/google-services.json)
-            if [ -n "$DERIVED_BUCKET" ]; then
-              echo "FIREBASE_STORAGE_BUCKET=$DERIVED_BUCKET" >> "$GITHUB_ENV"
-              echo "✓ Derived FIREBASE_STORAGE_BUCKET directly from google-services.json"
-            fi
+            [ -n "$DERIVED_BUCKET" ] && echo "FIREBASE_STORAGE_BUCKET=$DERIVED_BUCKET" >> "$GITHUB_ENV"
           fi
 
           if [ -z "${FIREBASE_ANDROID_APP_ID:-}" ]; then
             DERIVED_APP_ID=$(jq -r '.client[0].client_info.mobilesdk_app_id // empty' app/google-services.json)
-            if [ -n "$DERIVED_APP_ID" ]; then
-              echo "FIREBASE_ANDROID_APP_ID=$DERIVED_APP_ID" >> "$GITHUB_ENV"
-              echo "✓ Derived FIREBASE_ANDROID_APP_ID directly from google-services.json"
-            fi
+            [ -n "$DERIVED_APP_ID" ] && echo "FIREBASE_ANDROID_APP_ID=$DERIVED_APP_ID" >> "$GITHUB_ENV"
           fi
 
           if [ -z "${ANDROID_PACKAGE_NAME:-}" ]; then
             DERIVED_PKG=$(jq -r '.client[0].client_info.android_client_info.package_name // empty' app/google-services.json)
-            if [ -n "$DERIVED_PKG" ]; then
-              echo "ANDROID_PACKAGE_NAME=$DERIVED_PKG" >> "$GITHUB_ENV"
-              echo "✓ Derived ANDROID_PACKAGE_NAME directly from google-services.json"
-            fi
+            [ -n "$DERIVED_PKG" ] && echo "ANDROID_PACKAGE_NAME=$DERIVED_PKG" >> "$GITHUB_ENV"
           fi
 
       - name: Generate mobile/lib/config/app_secrets.dart
@@ -810,11 +885,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Resolve values from GITHUB_ENV (exported in previous step)
           APP_DOMAIN="${APP_DOMAIN:-ghostclass.devakesu.com}"
           BACKEND_URL="${BACKEND_URL:-https://${APP_DOMAIN}}"
 
-          # Helper to treat "null" string as empty and apply fallback
           safe_val() {
             local val="$1"
             local fallback="$2"
@@ -825,8 +898,6 @@ jobs:
             fi
           }
 
-          # Encode all sensitive strings to Base64 for uniform obfuscation
-          # Fallbacks ensure no empty strings or "null" literals are baked in
           S_PROXY=$(safe_val "$SUPABASE_CF_PROXY_URL_PROD" "$SUPABASE_URL_PROD")
           ENCODED_SUPABASE_PROXY_URL_PROD=$(echo -n "$S_PROXY" | base64 | tr -d '\n')
           ENCODED_SUPABASE_ANON_KEY_PROD=$(echo -n "$(safe_val "$SUPABASE_ANON_KEY_PROD" "")" | base64 | tr -d '\n')
@@ -842,16 +913,12 @@ jobs:
           class AppSecrets {
             AppSecrets._();
 
-            // Forced to false for production release builds
             static const bool isDev = false;
-
-            // Dev credentials stripped for production security
             static const String supabaseUrlDev = '';
             static const String supabasePublishableKeyDev = '';
 
             static const String supabaseProxyUrlProd = '${ENCODED_SUPABASE_PROXY_URL_PROD}';
             static const String supabasePublishableKeyProd = '${ENCODED_SUPABASE_ANON_KEY_PROD}';
-
             static const String sentryDsn = '${ENCODED_SENTRY_DSN}';
 
             static const String ghostclassApiUrlDev = '';
@@ -869,7 +936,6 @@ jobs:
           BUILD_TIMESTAMP: ${{ steps.mobile-prep.outputs.build_timestamp }}
           SENTRY_AUTH_TOKEN: ${{ env.MOBILE_SENTRY_AUTH_TOKEN || secrets.MOBILE_SENTRY_AUTH_TOKEN || env.SENTRY_AUTH_TOKEN || secrets.SENTRY_AUTH_TOKEN }}
           APP_DOMAIN: ${{ env.APP_DOMAIN }}
-          APP_NAME: ${{ env.APP_NAME || env.NEXT_PUBLIC_APP_NAME || vars.APP_NAME || vars.NEXT_PUBLIC_APP_NAME }}
           AUTHOR_NAME: ${{ env.AUTHOR_NAME || env.NEXT_PUBLIC_AUTHOR_NAME || vars.AUTHOR_NAME || vars.NEXT_PUBLIC_AUTHOR_NAME }}
           AUTHOR_URL: ${{ env.AUTHOR_URL || env.NEXT_PUBLIC_AUTHOR_URL || vars.AUTHOR_URL || vars.NEXT_PUBLIC_AUTHOR_URL }}
           GITHUB_URL: ${{ env.GITHUB_URL || env.NEXT_PUBLIC_GITHUB_URL || vars.GITHUB_URL || vars.NEXT_PUBLIC_GITHUB_URL }}
@@ -891,13 +957,13 @@ jobs:
             --extra-gen-snapshot-options=--save-obfuscation-map=build/app/obfuscation.map.json \
             --build-name="${{ steps.mobile-prep.outputs.build_name }}" \
             --build-number="${{ steps.mobile-prep.outputs.build_number }}" \
+            --dart-define=APP_NAME="GhostClass" \
             --dart-define=APP_VERSION="${{ steps.mobile-prep.outputs.build_name }}" \
             --dart-define=APP_COMMIT_SHA=${{ github.sha }} \
             --dart-define=BUILD_TIMESTAMP=${BUILD_TIMESTAMP} \
             --dart-define=GITHUB_RUN_ID=${{ github.run_id }} \
             --dart-define=GITHUB_RUN_NUMBER=${{ github.run_number }} \
             --dart-define=APP_DOMAIN="${APP_DOMAIN}" \
-            --dart-define=APP_NAME="${APP_NAME:-}" \
             --dart-define=AUTHOR_NAME="${AUTHOR_NAME:-}" \
             --dart-define=AUTHOR_URL="${AUTHOR_URL:-}" \
             --dart-define=GITHUB_URL="${GITHUB_URL:-}" \
@@ -916,7 +982,6 @@ jobs:
         env:
           BUILD_TIMESTAMP: ${{ steps.mobile-prep.outputs.build_timestamp }}
           APP_DOMAIN: ${{ env.APP_DOMAIN }}
-          APP_NAME: ${{ env.APP_NAME || env.NEXT_PUBLIC_APP_NAME || vars.APP_NAME || vars.NEXT_PUBLIC_APP_NAME }}
           AUTHOR_NAME: ${{ env.AUTHOR_NAME || env.NEXT_PUBLIC_AUTHOR_NAME || vars.AUTHOR_NAME || vars.NEXT_PUBLIC_AUTHOR_NAME }}
           AUTHOR_URL: ${{ env.AUTHOR_URL || env.NEXT_PUBLIC_AUTHOR_URL || vars.AUTHOR_URL || vars.NEXT_PUBLIC_AUTHOR_URL }}
           GITHUB_URL: ${{ env.GITHUB_URL || env.NEXT_PUBLIC_GITHUB_URL || vars.GITHUB_URL || vars.NEXT_PUBLIC_GITHUB_URL }}
@@ -938,13 +1003,13 @@ jobs:
             --extra-gen-snapshot-options=--save-obfuscation-map=build/app/obfuscation.map.json \
             --build-name="${{ steps.mobile-prep.outputs.build_name }}" \
             --build-number="${{ steps.mobile-prep.outputs.build_number }}" \
+            --dart-define=APP_NAME="GhostClass" \
             --dart-define=APP_VERSION="${{ steps.mobile-prep.outputs.build_name }}" \
             --dart-define=APP_COMMIT_SHA=${{ github.sha }} \
             --dart-define=BUILD_TIMESTAMP=${BUILD_TIMESTAMP} \
             --dart-define=GITHUB_RUN_ID=${{ github.run_id }} \
             --dart-define=GITHUB_RUN_NUMBER=${{ github.run_number }} \
             --dart-define=APP_DOMAIN="${APP_DOMAIN}" \
-            --dart-define=APP_NAME="${APP_NAME:-}" \
             --dart-define=AUTHOR_NAME="${AUTHOR_NAME:-}" \
             --dart-define=AUTHOR_URL="${AUTHOR_URL:-}" \
             --dart-define=GITHUB_URL="${GITHUB_URL:-}" \
@@ -961,7 +1026,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Unset credential-like variables to prevent environment audit exposure warnings during SBOM generation
           unset ACTIONS_ID_TOKEN_REQUEST_TOKEN \
                 INFISICAL_CLIENT_SECRET \
                 MOBILE_SENTRY_AUTH_TOKEN \
@@ -1036,8 +1100,6 @@ jobs:
 
           if [ -f build/app/outputs/mapping/release/mapping.txt ]; then
             cp build/app/outputs/mapping/release/mapping.txt play-console-assets/mapping.txt
-          else
-            echo "mapping.txt not found, skipping"
           fi
 
           cd play-console-assets
@@ -1067,60 +1129,29 @@ jobs:
           [ -n "$AWS_ACCESS_KEY_ID" ] && echo "::add-mask::$AWS_ACCESS_KEY_ID"
 
           if [ -z "${AWS_S3_PRIVATE_BUCKET:-}" ]; then
-            echo "::warning::AWS_S3_PRIVATE_BUCKET is not configured. Internal artifacts (.aab, mapping.txt) will not be archived to cloud storage."
-            echo "::warning::To enable secure private storage, populate the AWS_S3_PRIVATE_BUCKET secret."
+            echo "::warning::AWS_S3_PRIVATE_BUCKET is not configured. Skipping private S3 archival."
             exit 0
           fi
 
-          echo "Uploading private internal release assets to s3://${AWS_S3_PRIVATE_BUCKET}/releases/v${BUILD_NAME}/"
-
-          aws s3 cp . "s3://${AWS_S3_PRIVATE_BUCKET}/releases/v${BUILD_NAME}/" --recursive
-
+          aws s3 cp . "s3://${AWS_S3_PRIVATE_BUCKET}/releases/mobile-v${BUILD_NAME}/" --recursive
           echo "✓ Internal artifacts securely archived to private S3 bucket"
 
-  # Create GitHub Release with artifacts
-  create-github-release:
-    name: Create GitHub Release
-    needs: [build-web, build-backup, build-mobile]
+  # ────────────────────────────────────────────────────────────────────────────
+  # Job 4A: GitHub Release — Web (web-vX.Y.Z)
+  # ────────────────────────────────────────────────────────────────────────────
+  release-web:
+    name: Release Web
+    needs: [guard, build-web]
+    if: needs.build-web.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
       actions: read
-    env:
-      INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
-      INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
-
-      - name: Fetch build-time variables from Infisical (Unmasked)
-        if: env.INFISICAL_CLIENT_ID != '' && env.INFISICAL_CLIENT_SECRET != ''
-        env:
-          INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
-          INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
-          INFISICAL_PROJECT_SLUG: ${{ secrets.INFISICAL_PROJECT_SLUG || secrets.INFISICAL_PROJECT_ID }}
-          INFISICAL_ENV_SLUG: "prod"
-          INFISICAL_SECRET_PATH: "/build-time"
-        run: node scripts/fetch-build-time-vars.js
-        continue-on-error: true
-
-      - name: Determine release version
-        id: version
-        env:
-          APP_VERSION: ${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION || 'latest' }}
-        run: |
-          VERSION="${APP_VERSION}"
-          if [[ "${VERSION}" != v* ]]; then
-            VERSION_TAG="v${VERSION}"
-          else
-            VERSION_TAG="${VERSION}"
-            VERSION="${VERSION#v}"
-          fi
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "version_tag=${VERSION_TAG}" >> "$GITHUB_OUTPUT"
-          echo "Targeting release tag: ${VERSION_TAG}"
 
       - name: Download web artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -1128,16 +1159,107 @@ jobs:
           name: web-release-artifacts
           path: ./artifacts/web
 
-      - name: Download backup runner artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      - name: Create Web GitHub Release
+        env:
+          VERSION: ${{ needs.guard.outputs.web_version }}
+          DIGEST: ${{ needs.build-web.outputs.image_digest }}
+          PLATFORMS: ${{ needs.build-web.outputs.platforms }}
+          IMAGE_NAME: ${{ needs.build-web.outputs.image_name }}
+          REPOSITORY: ${{ github.repository }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+          SERVER_URL: ${{ github.server_url }}
+          COMMIT_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION_TAG="web-v${VERSION}"
+          PLATFORM_LIST=$(echo "${PLATFORMS}" | sed 's/linux\///g; s/,/, /g')
+
+          PREV_TAG=$(git tag -l 'web-v*.*.*' --sort=-version:refname | grep -E '^web-v[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^${VERSION_TAG}$" | head -n1 || echo "")
+          if [ -z "$PREV_TAG" ]; then
+            PREV_TAG=$(git tag -l 'v*.*.*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || echo "")
+          fi
+          if [ -z "$PREV_TAG" ]; then
+            PREV_REF=$(git rev-list --max-parents=0 HEAD)
+            CHANGELOG_TEXT="${PREV_REF}...${VERSION_TAG}"
+          else
+            CHANGELOG_TEXT="${PREV_TAG}...${VERSION_TAG}"
+          fi
+
+          cat > ./artifacts/web/VERIFY.md << EOF
+          # Web Release Verification Instructions (${VERSION_TAG})
+
+          \`\`\`bash
+          cosign verify \\
+            --certificate-identity-regexp="^https://github.com/${REPOSITORY}/\\.github/workflows/" \\
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \\
+            ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}@${DIGEST}
+
+          gh attestation verify oci://ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}@${DIGEST} --owner ${REPOSITORY_OWNER}
+          cosign verify-blob --bundle sbom.json.bundle sbom.json
+          grep -E '^[0-9a-f]{64}  ' web-checksums.txt | sha256sum -c
+          \`\`\`
+          EOF
+          sed -i 's/^          //' ./artifacts/web/VERIFY.md
+
+          cat > ./artifacts/web/RELEASE_NOTES.md << EOF
+          ## Web Release ${VERSION_TAG}
+
+          - 🐳 Docker image (${PLATFORM_LIST})
+          - 🔐 Signed image and SBOM using Sigstore cosign
+          - 📋 CycloneDX SBOM & ✅ SLSA provenance attestation
+
+          ### Docker Image
+
+          \`\`\`bash
+          docker pull ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}@${DIGEST}
+          docker pull ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}:${VERSION}
+          \`\`\`
+
+          **Image Digest**: \`${DIGEST}\`  
+          **Commit SHA**: \`${COMMIT_SHA}\`  
+          **Full Changelog**: ${SERVER_URL}/${REPOSITORY}/compare/${CHANGELOG_TEXT}
+          EOF
+          sed -i 's/^          //' ./artifacts/web/RELEASE_NOTES.md
+
+          TAG_ARGS=()
+          if ! git rev-parse -q --verify "refs/tags/${VERSION_TAG}" >/dev/null 2>&1; then
+            TAG_ARGS=(--target "${COMMIT_SHA}")
+          fi
+
+          gh release create "${VERSION_TAG}" \
+            "${TAG_ARGS[@]}" \
+            --title "Web ${VERSION_TAG}" \
+            --latest \
+            --notes-file ./artifacts/web/RELEASE_NOTES.md \
+            ./artifacts/web/sbom.json \
+            ./artifacts/web/sbom.json.bundle \
+            ./artifacts/web/web-checksums.txt \
+            ./artifacts/web/provenance.intoto.jsonl \
+            ./artifacts/web/VERIFY.md \
+            --draft=false
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Job 4B: GitHub Release — Mobile (mobile-vX.Y.Z)
+  # ────────────────────────────────────────────────────────────────────────────
+  release-mobile:
+    name: Release Mobile
+    needs: [guard, build-mobile]
+    if: needs.build-mobile.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          name: ghostclass-backup-runner-release-artifacts
-          path: ./artifacts/backup
+          fetch-depth: 0
 
       - name: Download mobile APK artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: ghostclass-android-apk-v${{ env.NEXT_PUBLIC_APP_VERSION || vars.NEXT_PUBLIC_APP_VERSION || 'latest' }}
+          name: ghostclass-android-apk-v${{ needs.guard.outputs.mobile_version }}
           path: ./artifacts/mobile
 
       - name: Download mobile security metadata artifacts
@@ -1146,268 +1268,182 @@ jobs:
           name: android-release-artifacts
           path: ./artifacts/mobile
 
-      - name: Verify downloaded artifacts
-        run: |
-          echo "Downloaded artifacts:"
-          find ./artifacts -maxdepth 2 -type f | sort
-          echo ""
-          cat ./artifacts/web/web-checksums.txt ./artifacts/backup/ghostclass-backup-runner-checksums.txt > ./artifacts/checksums.txt
-          echo "Combined Checksums:"
-          cat ./artifacts/checksums.txt
-          echo ""
-          echo "Mobile Checksums:"
-          cat ./artifacts/mobile/mobile-checksums.txt
-
-      - name: Calculate previous version for changelog
-        id: prev_version
+      - name: Create Mobile GitHub Release
         env:
-          VERSION_TAG: ${{ steps.version.outputs.version_tag }}
-        run: |
-          # Get the previous semantic version tag (strict pattern matching)
-          PREV_TAG=$(git tag -l 'v*.*.*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^${VERSION_TAG}$" | head -n1 || echo "")
-
-          if [ -z "$PREV_TAG" ]; then
-            echo "No previous version tag found, using initial commit"
-            PREV_REF=$(git rev-list --max-parents=0 HEAD)
-            echo "changelog_text=${PREV_REF}...${VERSION_TAG}" >> "$GITHUB_OUTPUT"
-          else
-            echo "Previous tag: ${PREV_TAG}"
-            echo "changelog_text=${PREV_TAG}...${VERSION_TAG}" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Generate verification instructions
-        env:
-          PLATFORMS: ${{ needs.build-web.outputs.platforms }}
-          VERSION_TAG: ${{ steps.version.outputs.version_tag }}
-          DIGEST: ${{ needs.build-web.outputs.image_digest }}
-          BACKUP_DIGEST: ${{ needs.build-backup.outputs.backup_image_digest }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.guard.outputs.mobile_version }}
           REPOSITORY: ${{ github.repository }}
           REPOSITORY_OWNER: ${{ github.repository_owner }}
+          SERVER_URL: ${{ github.server_url }}
           COMMIT_SHA: ${{ github.sha }}
+          ANDROID_PACKAGE_NAME: ${{ vars.NEXT_PUBLIC_ANDROID_PACKAGE_NAME || 'com.devakesu.apps.ghostclass' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Derive image name from repository name
-          IMAGE_NAME=$(echo "${{ github.repository }}" | cut -d'/' -f2 | tr '[:upper:]' '[:lower:]')
+          set -euo pipefail
+          VERSION_TAG="mobile-v${VERSION}"
+          PLAY_STORE_URL="https://play.google.com/store/apps/details?id=${ANDROID_PACKAGE_NAME}"
 
-          # Convert platforms to readable format
-          PLATFORM_LIST=$(echo "${PLATFORMS}" | sed 's/linux\///g; s/,/, /g')
+          PREV_TAG=$(git tag -l 'mobile-v*.*.*' --sort=-version:refname | grep -E '^mobile-v[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^${VERSION_TAG}$" | head -n1 || echo "")
+          if [ -z "$PREV_TAG" ]; then
+            PREV_TAG=$(git tag -l 'v*.*.*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || echo "")
+          fi
+          if [ -z "$PREV_TAG" ]; then
+            PREV_REF=$(git rev-list --max-parents=0 HEAD)
+            CHANGELOG_TEXT="${PREV_REF}...${VERSION_TAG}"
+          else
+            CHANGELOG_TEXT="${PREV_TAG}...${VERSION_TAG}"
+          fi
 
-          cat > ./artifacts/VERIFY.md << EOF
-          # Release Verification Instructions
-
-          This release includes signed web and mobile artifacts with attestations for supply chain security.
-
-          ## Verify Docker Image Signature
-
-          Using cosign with immutable digest (Recommended):
-
-          \`\`\`bash
-          # Web Image
-          cosign verify \\
-            --certificate-identity-regexp="^https://github.com/${REPOSITORY}" \\
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \\
-            ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}@${DIGEST}
-
-          # Backup Image
-          cosign verify \\
-            --certificate-identity-regexp="^https://github.com/${REPOSITORY}" \\
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \\
-            ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}-backup@${BACKUP_DIGEST}
-          \`\`\`
-
-          Using cosign by immutable commit hash or version tag:
-
-          \`\`\`bash
-          cosign verify \\
-            --certificate-identity-regexp="^https://github.com/${REPOSITORY}" \\
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \\
-            ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}:${COMMIT_SHA}
-          \`\`\`
-
-          ## Verify Build Attestation
-
-          Using GitHub CLI with immutable digest (Recommended):
-
-          \`\`\`bash
-          gh attestation verify oci://ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}@${DIGEST} --owner ${REPOSITORY_OWNER}
-          gh attestation verify oci://ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}-backup@${BACKUP_DIGEST} --owner ${REPOSITORY_OWNER}
-          \`\`\`
-
-          ## Verify SBOM Signature
-
-          Using cosign:
-
-          \`\`\`bash
-          # Web SBOM
-          cosign verify-blob \\
-            --bundle sbom.json.bundle \\
-            sbom.json
-
-          # Backup SBOM
-          cosign verify-blob \\
-            --bundle ghostclass-backup-runner-sbom.json.bundle \\
-            ghostclass-backup-runner-sbom.json
-          \`\`\`
-
-          ## Verify Checksums
-
-          Download the checksums file and verify the artifacts:
-
-          \`\`\`bash
-          # Verify all artifacts (extract only checksum lines)
-          grep -E '^[0-9a-f]{64}  ' checksums.txt | sha256sum -c
-
-          # Or verify individual files
-          sha256sum sbom.json sbom.json.bundle ghostclass-backup-runner-sbom.json ghostclass-backup-runner-sbom.json.bundle
-          \`\`\`
-
-          ## Verify Mobile APK
+          cat > ./artifacts/mobile/VERIFY.md << EOF
+          # Mobile Release Verification Instructions (${VERSION_TAG})
 
           \`\`\`bash
           gh attestation verify ghostclass-android-v${VERSION}.apk --owner ${REPOSITORY_OWNER}
           grep -E '^[0-9a-f]{64}  ' mobile-checksums.txt | sha256sum -c
           \`\`\`
-
-          ## Image Information
-
-          - **Image (Digest)**: \`ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}@${DIGEST}\`
-          - **Image (Commit SHA)**: \`ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}:${COMMIT_SHA}\`
-          - **Backup Image (Digest)**: \`ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}-backup@${BACKUP_DIGEST}\`
-          - **Platforms**: \`${PLATFORM_LIST}\`
-          - **Version**: \`${VERSION}\`
-
-          ## Additional Version Tags
-
-          This release is also available under mutable semantic tags:
-          - \`ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}:${VERSION_TAG}\`
-          - \`ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}:latest\`
-          - \`ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}-backup:${VERSION_TAG}\`
-          - \`ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}-backup:latest\`
-
-          ## Learn More
-
-          - [Sigstore Cosign Documentation](https://docs.sigstore.dev/cosign/overview/)
-          - [GitHub Attestations Documentation](https://docs.github.com/en/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds)
-          - [SBOM Overview](https://www.cisa.gov/sbom)
           EOF
+          sed -i 's/^          //' ./artifacts/mobile/VERIFY.md
 
-      - name: Create GitHub Release
+          cat > ./artifacts/mobile/RELEASE_NOTES.md << EOF
+          ## Mobile Release ${VERSION_TAG}
+
+          - 📱 Signed Flutter Android APK with provenance attestation
+          - 📋 CycloneDX SBOM & SHA256 checksums
+
+          [![Get it on Google Play](https://img.shields.io/badge/Get%20it%20on-Google%20Play-34A853?style=for-the-badge&logo=googleplay&logoColor=white)](${PLAY_STORE_URL})
+
+          > We recommend downloading from Google Play. GhostClass enforces Firebase App Check (Play Integrity).
+
+          **Commit SHA**: \`${COMMIT_SHA}\`  
+          **Full Changelog**: ${SERVER_URL}/${REPOSITORY}/compare/${CHANGELOG_TEXT}
+          EOF
+          sed -i 's/^          //' ./artifacts/mobile/RELEASE_NOTES.md
+
+          TAG_ARGS=()
+          if ! git rev-parse -q --verify "refs/tags/${VERSION_TAG}" >/dev/null 2>&1; then
+            TAG_ARGS=(--target "${COMMIT_SHA}")
+          fi
+
+          gh release create "${VERSION_TAG}" \
+            "${TAG_ARGS[@]}" \
+            --title "Mobile ${VERSION_TAG}" \
+            --latest \
+            --notes-file ./artifacts/mobile/RELEASE_NOTES.md \
+            ./artifacts/mobile/ghostclass-android-v${VERSION}.apk \
+            ./artifacts/mobile/mobile-sbom.json \
+            ./artifacts/mobile/mobile-checksums.txt \
+            ./artifacts/mobile/mobile-provenance.intoto.jsonl \
+            ./artifacts/mobile/VERIFY.md \
+            --draft=false
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Job 4C: GitHub Release — Backup Runner (backup-vX.Y.Z)
+  # ────────────────────────────────────────────────────────────────────────────
+  release-backup:
+    name: Release Backup Runner
+    needs: [guard, build-backup]
+    if: needs.build-backup.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - name: Download backup runner artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ghostclass-backup-runner-release-artifacts
+          path: ./artifacts/backup
+
+      - name: Create Backup GitHub Release
         env:
-          DIGEST: ${{ needs.build-web.outputs.image_digest }}
+          VERSION: ${{ needs.guard.outputs.backup_version }}
           BACKUP_DIGEST: ${{ needs.build-backup.outputs.backup_image_digest }}
-          VERSION_TAG: ${{ steps.version.outputs.version_tag }}
-          VERSION_RAW: ${{ steps.version.outputs.version }}
+          PLATFORMS: ${{ needs.build-backup.outputs.platforms }}
           REPOSITORY: ${{ github.repository }}
           REPOSITORY_OWNER: ${{ github.repository_owner }}
           SERVER_URL: ${{ github.server_url }}
-          CHANGELOG_TEXT: ${{ steps.prev_version.outputs.changelog_text }}
-          PLATFORMS: ${{ needs.build-web.outputs.platforms }}
-          ANDROID_PACKAGE_NAME: ${{ env.NEXT_PUBLIC_ANDROID_PACKAGE_NAME || vars.NEXT_PUBLIC_ANDROID_PACKAGE_NAME || 'com.devakesu.apps.ghostclass' }}
           COMMIT_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-
-          IMAGE_NAME=$(echo "$REPOSITORY" | cut -d'/' -f2 | tr '[:upper:]' '[:lower:]')
+          VERSION_TAG="backup-v${VERSION}"
           PLATFORM_LIST=$(echo "${PLATFORMS}" | sed 's/linux\///g; s/,/, /g')
-          PLAY_STORE_URL="https://play.google.com/store/apps/details?id=${ANDROID_PACKAGE_NAME}"
 
-          if [[ "${PLATFORMS}" == *","* ]]; then
-            PLATFORM_DESC="Multi-platform Docker images (${PLATFORM_LIST})"
+          PREV_TAG=$(git tag -l 'backup-v*.*.*' --sort=-version:refname | grep -E '^backup-v[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^${VERSION_TAG}$" | head -n1 || echo "")
+          if [ -z "$PREV_TAG" ]; then
+            PREV_REF=$(git rev-list --max-parents=0 HEAD)
+            CHANGELOG_TEXT="${PREV_REF}...${VERSION_TAG}"
           else
-            PLATFORM_DESC="Docker image (${PLATFORM_LIST})"
+            CHANGELOG_TEXT="${PREV_TAG}...${VERSION_TAG}"
           fi
 
-          cat > ./artifacts/RELEASE_NOTES.md << EOF
-          ## Release ${VERSION_TAG}
-
-          This release includes:
-          - 🐳 ${PLATFORM_DESC}
-          - 📱 Flutter Android APK with provenance attestation
-          - 🔐 Signed images and artifacts using Sigstore cosign
-          - 📋 Software Bill of Materials (SBOM) in CycloneDX format
-          - ✅ Build provenance attestations
-          - 🔍 SHA256 checksums for all artifacts
-
-          ### Mobile App
-
-          [![Get it on Google Play](https://img.shields.io/badge/Get%20it%20on-Google%20Play-34A853?style=for-the-badge&logo=googleplay&logoColor=white)](${PLAY_STORE_URL})
-
-          > We recommend downloading from Google Play. GhostClass enforces Firebase App Check (Play Integrity), and Play-distributed builds provide the most reliable attestation path.
-
-          ### Docker Images
-
-          #### Pull by Immutable Content Hash (Recommended)
+          cat > ./artifacts/backup/VERIFY.md << EOF
+          # Backup Runner Verification Instructions (${VERSION_TAG})
 
           \`\`\`bash
-          # Web App
-          docker pull ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}@${DIGEST}
-
-          # Database Backup Service
-          docker pull ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}-backup@${BACKUP_DIGEST}
-          \`\`\`
-
-          #### Pull by Immutable Commit SHA
-
-          \`\`\`bash
-          # Web App
-          docker pull ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}:${COMMIT_SHA}
-
-          # Database Backup Service
-          docker pull ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}-backup:${COMMIT_SHA}
-          \`\`\`
-
-          #### Pull by Version Tag
-
-          \`\`\`bash
-          # Web App
-          docker pull ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}:${VERSION_TAG}
-
-          # Database Backup Service
-          docker pull ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}-backup:${VERSION_TAG}
-          \`\`\`
-
-          **Image Digest**: \`${DIGEST}\`  
-          **Commit SHA**: \`${COMMIT_SHA}\`
-
-          ### Verification
-
-          See [VERIFY.md](https://github.com/${REPOSITORY}/releases/download/${VERSION_TAG}/VERIFY.md) for detailed verification instructions.
-
-          ### Quick Verification
-
-          \`\`\`bash
-          # Verify image signature by digest
           cosign verify \\
-            --certificate-identity-regexp="^https://github.com/${REPOSITORY}" \\
+            --certificate-identity-regexp="^https://github.com/${REPOSITORY}/\\.github/workflows/" \\
             --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \\
-            ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}@${DIGEST}
+            ghcr.io/${REPOSITORY_OWNER}/ghostclass-backup@${BACKUP_DIGEST}
 
-          # Verify attestation
-          gh attestation verify oci://ghcr.io/${REPOSITORY_OWNER}/${IMAGE_NAME}@${DIGEST} --owner ${REPOSITORY_OWNER}
+          gh attestation verify oci://ghcr.io/${REPOSITORY_OWNER}/ghostclass-backup@${BACKUP_DIGEST} --owner ${REPOSITORY_OWNER}
+          cosign verify-blob --bundle ghostclass-backup-runner-sbom.json.bundle ghostclass-backup-runner-sbom.json
+          grep -E '^[0-9a-f]{64}  ' ghostclass-backup-runner-checksums.txt | sha256sum -c
+          \`\`\`
+          EOF
+          sed -i 's/^          //' ./artifacts/backup/VERIFY.md
+
+          cat > ./artifacts/backup/RELEASE_NOTES.md << EOF
+          ## Backup Runner Release ${VERSION_TAG}
+
+          - 🗄️ Database Backup Runner Docker image (${PLATFORM_LIST})
+          - 🔐 Signed image and SBOM using Sigstore cosign
+
+          \`\`\`bash
+          docker pull ghcr.io/${REPOSITORY_OWNER}/ghostclass-backup@${BACKUP_DIGEST}
+          docker pull ghcr.io/${REPOSITORY_OWNER}/ghostclass-backup:${VERSION}
           \`\`\`
 
-          ---
-
+          **Image Digest**: \`${BACKUP_DIGEST}\`  
+          **Commit SHA**: \`${COMMIT_SHA}\`  
           **Full Changelog**: ${SERVER_URL}/${REPOSITORY}/compare/${CHANGELOG_TEXT}
           EOF
+          sed -i 's/^          //' ./artifacts/backup/RELEASE_NOTES.md
 
-          # Remove leading indentation from here-doc
-          sed -i 's/^[[:space:]]\{10\}//' ./artifacts/RELEASE_NOTES.md
+          TAG_ARGS=()
+          if ! git rev-parse -q --verify "refs/tags/${VERSION_TAG}" >/dev/null 2>&1; then
+            TAG_ARGS=(--target "${COMMIT_SHA}")
+          fi
 
           gh release create "${VERSION_TAG}" \
-            --title "Release ${VERSION_TAG}" \
-            --latest \
-            --notes-file ./artifacts/RELEASE_NOTES.md \
-            ./artifacts/web/sbom.json \
-            ./artifacts/web/sbom.json.bundle \
+            "${TAG_ARGS[@]}" \
+            --title "Backup Runner ${VERSION_TAG}" \
+            --latest=false \
+            --notes-file ./artifacts/backup/RELEASE_NOTES.md \
             ./artifacts/backup/ghostclass-backup-runner-sbom.json \
             ./artifacts/backup/ghostclass-backup-runner-sbom.json.bundle \
-            ./artifacts/checksums.txt \
-            ./artifacts/VERIFY.md \
-            ./artifacts/web/provenance.intoto.jsonl \
-            ./artifacts/mobile/ghostclass-android-v${VERSION_RAW}.apk \
-            ./artifacts/mobile/mobile-sbom.json \
-            ./artifacts/mobile/mobile-checksums.txt \
-            ./artifacts/mobile/mobile-provenance.intoto.jsonl \
+            ./artifacts/backup/ghostclass-backup-runner-checksums.txt \
+            ./artifacts/backup/VERIFY.md \
             --draft=false
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Job 5: Trigger Immutable Digest Deployment
+  # ────────────────────────────────────────────────────────────────────────────
+  deploy:
+    name: Trigger Production Deploy
+    needs: [guard, build-web, build-backup]
+    if: always() && !cancelled() && needs.guard.result == 'success' && needs.build-web.result != 'failure' && needs.build-backup.result != 'failure' && (needs.build-web.result == 'success' || needs.build-backup.result == 'success' || needs.guard.outputs.deploy_infra == 'true')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      deploy_web: ${{ needs.build-web.result == 'success' }}
+      web_image_digest: ${{ needs.build-web.outputs.image_digest || '' }}
+      deploy_backup: ${{ needs.build-backup.result == 'success' }}
+      backup_image_digest: ${{ needs.build-backup.outputs.backup_image_digest || '' }}
+      deploy_infra: ${{ needs.guard.outputs.deploy_infra == 'true' }}
+    secrets: inherit

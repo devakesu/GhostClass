@@ -62,7 +62,7 @@ function getBuildMeta(): BuildMeta {
     github_run_id: githubRunId,
     github_run_number: githubRunNumber,
     github_repo: githubRepo,
-    app_version: process.env.NEXT_PUBLIC_APP_VERSION ?? "dev",
+    app_version: process.env.APP_VERSION ?? "dev",
     image_digest: imageDigest,
     container:
       !!process.env.APP_COMMIT_SHA &&

@@ -2,9 +2,9 @@ name: Mobile Tests
 
 on:
   push:
-    branches: [main, "release/*"]
+    branches: [main]
   pull_request:
-    branches: [main, "release/*"]
+    branches: [main]
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
@@ -12,7 +12,33 @@ env:
 permissions: {}
 
 jobs:
+  changes:
+    name: Detect Mobile Changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      mobile: ${{ steps.filter.outputs.mobile }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - name: Filter changed paths
+        uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+        id: filter
+        with:
+          filters: |
+            mobile:
+              - 'mobile/**'
+              - 'scripts/generate-firebase-json.js'
+              - '.github/actions/flutter-action/**'
+              - '.github/workflows/mobile-test.yml'
+
   flutter-unit-tests:
+    needs: changes
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -20,40 +46,55 @@ jobs:
       run:
         working-directory: mobile
     steps:
+      - name: Skip notice
+        if: needs.changes.outputs.mobile != 'true'
+        working-directory: .
+        run: echo "⏭️ Skipping Flutter tests (no mobile files changed)."
+
       - name: Checkout
+        if: needs.changes.outputs.mobile == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Set up Java
+        if: needs.changes.outputs.mobile == 'true'
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:
           distribution: temurin
           java-version: "25"
 
       - name: Set up Flutter
+        if: needs.changes.outputs.mobile == 'true'
         uses: ./.github/actions/flutter-action
         with:
           channel: stable
           cache: true
 
       - name: Install dependencies
+        if: needs.changes.outputs.mobile == 'true'
         run: flutter pub get
 
       - name: Verify formatting
+        if: needs.changes.outputs.mobile == 'true'
         run: dart format --output=none --set-exit-if-changed . lib/config/app_secrets.dart.example
 
       - name: Prepare app_secrets.dart
+        if: needs.changes.outputs.mobile == 'true'
         run: cp lib/config/app_secrets.dart.example lib/config/app_secrets.dart
 
       - name: Generate dynamic firebase.json
+        if: needs.changes.outputs.mobile == 'true'
         run: node ../scripts/generate-firebase-json.js
 
       - name: Run static analysis (Audit)
+        if: needs.changes.outputs.mobile == 'true'
         run: flutter analyze --fatal-infos --fatal-warnings
 
       - name: Run unit tests with coverage
+        if: needs.changes.outputs.mobile == 'true'
         run: flutter test --coverage
 
       - name: Enforce minimum code coverage threshold
+        if: needs.changes.outputs.mobile == 'true'
         env:
           MIN_COVERAGE: "25.0"
         run: |
@@ -81,6 +122,7 @@ jobs:
           fi
 
       - name: Upload coverage to Codecov
+        if: needs.changes.outputs.mobile == 'true'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
         with:
           files: ./mobile/coverage/lcov.info

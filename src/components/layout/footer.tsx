@@ -21,7 +21,7 @@ export const Footer = ({ className }: { className?: string }) => {
   const commitSha = process.env.NEXT_PUBLIC_GIT_COMMIT_SHA ?? "unknown";
   const shortSha =
     commitSha === "unknown" ? "dev-build" : commitSha.substring(0, 7);
-  const appVersion = process.env.NEXT_PUBLIC_APP_VERSION ?? "dev";
+  const appVersion = process.env.APP_VERSION ?? "dev";
 
   // Validate all external URLs from environment variables
   const donateUrlRaw = process.env.NEXT_PUBLIC_DONATE_URL;

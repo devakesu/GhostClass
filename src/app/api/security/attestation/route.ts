@@ -65,8 +65,8 @@ export async function GET(req: Request | NextRequest) {
     }
   }
 
-  const minVersion = process.env.MIN_APP_VERSION || "3.0.8";
-  let latestVersion = process.env.NEXT_PUBLIC_APP_VERSION || "3.0.8";
+  const minVersion = process.env.MIN_APP_VERSION || "4.7.2";
+  let latestVersion = process.env.LATEST_APP_VERSION || minVersion;
 
   if (isVersionOlder(latestVersion, minVersion)) {
     latestVersion = minVersion;
