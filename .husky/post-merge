@@ -1,0 +1,3 @@
+set -e
+
+node scripts/prune-branches.js --only-main
