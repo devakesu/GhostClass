@@ -1209,7 +1209,7 @@ jobs:
           sed -i 's/^          //' ./artifacts/web/VERIFY.md
 
           cat > ./artifacts/web/RELEASE_NOTES.md << EOF
-          ## Web Release ${VERSION_TAG}
+          ## Web Release v${VERSION}
 
           - 🐳 Docker image (${PLATFORM_LIST})
           - 🔐 Signed image and SBOM using Sigstore cosign
@@ -1235,7 +1235,7 @@ jobs:
 
           gh release create "${VERSION_TAG}" \
             "${TAG_ARGS[@]}" \
-            --title "Web ${VERSION_TAG}" \
+            --title "Web v${VERSION}" \
             --latest \
             --notes-file ./artifacts/web/RELEASE_NOTES.md \
             ./artifacts/web/sbom.json \
@@ -1310,7 +1310,7 @@ jobs:
           sed -i 's/^          //' ./artifacts/mobile/VERIFY.md
 
           cat > ./artifacts/mobile/RELEASE_NOTES.md << EOF
-          ## Mobile Release ${VERSION_TAG}
+          ## Mobile Release v${VERSION}
 
           - 📱 Signed Flutter Android APK with provenance attestation
           - 📋 CycloneDX SBOM & SHA256 checksums
@@ -1331,7 +1331,7 @@ jobs:
 
           gh release create "${VERSION_TAG}" \
             "${TAG_ARGS[@]}" \
-            --title "Mobile ${VERSION_TAG}" \
+            --title "Mobile v${VERSION}" \
             --latest \
             --notes-file ./artifacts/mobile/RELEASE_NOTES.md \
             ./artifacts/mobile/ghostclass-android-v${VERSION}.apk \
@@ -1407,7 +1407,7 @@ jobs:
           sed -i 's/^          //' ./artifacts/backup/VERIFY.md
 
           cat > ./artifacts/backup/RELEASE_NOTES.md << EOF
-          ## Backup Runner Release ${VERSION_TAG}
+          ## Backup Runner Release v${VERSION}
 
           - 🗄️ Database Backup Runner Docker image (${PLATFORM_LIST})
           - 🔐 Signed image and SBOM using Sigstore cosign
@@ -1430,7 +1430,7 @@ jobs:
 
           gh release create "${VERSION_TAG}" \
             "${TAG_ARGS[@]}" \
-            --title "Backup Runner ${VERSION_TAG}" \
+            --title "Backup Runner v${VERSION}" \
             --latest=false \
             --notes-file ./artifacts/backup/RELEASE_NOTES.md \
             ./artifacts/backup/ghostclass-backup-runner-sbom.json \

@@ -2,7 +2,8 @@
 
 ![GhostClass](public/logo.png)
 
-[![Version](https://img.shields.io/github/v/release/devakesu/GhostClass?label=Version)](https://github.com/devakesu/GhostClass/releases/latest)
+[![Web Version](https://img.shields.io/github/v/release/devakesu/GhostClass?filter=web-v*&label=Web)](https://github.com/devakesu/GhostClass/releases?q=web-v)
+[![Mobile Version](https://img.shields.io/github/v/release/devakesu/GhostClass?filter=mobile-v*&label=Mobile)](https://github.com/devakesu/GhostClass/releases?q=mobile-v)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/devakesu/GhostClass/badge)](https://scorecard.dev/viewer/?uri=github.com/devakesu/GhostClass)
 [![CodeQL](https://github.com/devakesu/GhostClass/actions/workflows/codeql.yml/badge.svg)](https://github.com/devakesu/GhostClass/actions/workflows/codeql.yml)
@@ -518,7 +519,7 @@ directly from their own device IPs, avoiding this shared bottleneck.
 
 ## 🤝 Contributing
 
-We welcome contributions! GhostClass uses **Trunk-Based Development with decoupled component versioning** (`web`, `mobile`, `backup`) and signed `pre-push` version bumping. See **[CONTRIBUTING.md](docs/CONTRIBUTING.md)** for details.
+We welcome contributions! GhostClass uses **Trunk-Based Development with decoupled component versioning** (`web`, `mobile`, `backup`) and signed `pre-push` version bumping. See **[CONTRIBUTING.md](docs/CONTRIBUTING.md)** and **[VERSIONING.md](docs/VERSIONING.md)** for details.
 
 ## 👥 Maintained by
 
