@@ -5,10 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ghostclass/config/app_config.dart';
 import 'package:ghostclass/logic/app_exception.dart';
 import 'package:ghostclass/logic/encrypted_value.dart';
+import 'package:ghostclass/logic/terms_utils.dart';
 import 'package:ghostclass/providers/auth_provider.dart';
 import 'package:ghostclass/providers/profile_hydration_service.dart';
 import 'package:ghostclass/providers/security_provider.dart';
 import 'package:ghostclass/services/api_service.dart';
+import 'package:ghostclass/services/dio_service.dart';
 import 'package:ghostclass/services/logger.dart';
 import 'package:ghostclass/services/secure_storage.dart';
 
@@ -38,7 +40,17 @@ class SessionHealingService extends Notifier<void> {
     final healAttemptId = DateTime.now().microsecondsSinceEpoch.toString();
 
     final api = ref.read(apiServiceProvider)..suppress401 = true;
-    AppLogger.e('AuthNotifier: 401 DETECTED. Attempting self-healing...');
+    var isExplicitEzygoExpiry = false;
+    try {
+      isExplicitEzygoExpiry = ref
+          .read(dioServiceProvider)
+          .consumeExplicitEzygo401();
+    } on Object {
+      isExplicitEzygoExpiry = false;
+    }
+    AppLogger.w(
+      'AuthNotifier: 401 DETECTED (explicitEzygo: $isExplicitEzygoExpiry). Attempting self-healing...',
+    );
     AppLogger.d(
       'AuthNotifier [HEAL-$healAttemptId]: Starting heal with $_consecutiveHealFailures prior failures',
     );
@@ -69,7 +81,7 @@ class SessionHealingService extends Notifier<void> {
 
       final supabaseToken = await authNotifier.getFreshSupabaseToken();
       if (supabaseToken == null) {
-        AppLogger.e(
+        AppLogger.w(
           'AuthNotifier [HEAL-$healAttemptId]: Supabase token unavailable, logging out',
         );
         await authNotifier.logout();
@@ -118,6 +130,18 @@ class SessionHealingService extends Notifier<void> {
         final syncData = syncRes.data as Map<String, dynamic>;
         final syncedToken = (syncData['ezygo_token'] as String?)?.trim();
 
+        if (isExplicitEzygoExpiry &&
+            (syncedToken == null ||
+                syncedToken.isEmpty ||
+                syncedToken == oldToken?.value)) {
+          AppLogger.w(
+            'AuthNotifier [HEAL-$healAttemptId]: EzyGo token explicitly expired and backend has no newer token. Logging out.',
+          );
+          _consecutiveHealFailures = 0;
+          await authNotifier.logout();
+          return;
+        }
+
         if (syncedToken != null && syncedToken.isNotEmpty) {
           try {
             await ref.read(secureStorageProvider).saveEzygoToken(syncedToken);
@@ -132,14 +156,34 @@ class SessionHealingService extends Notifier<void> {
             );
           }
 
+          final hasSyncedTerms = hasTermsVersionKey(syncData);
+          final syncedTermsVersion = extractTermsVersion(syncData);
+          if (hasSyncedTerms) {
+            try {
+              await ref
+                  .read(secureStorageProvider)
+                  .saveTermsVersion(syncedTermsVersion ?? '');
+            } on Object catch (e, st) {
+              AppLogger.e(
+                'AuthNotifier [HEAL-$healAttemptId]: Failed to persist synced terms version',
+                e,
+                st,
+              );
+            }
+          }
+
           final current = ref.read(authProvider).value;
           if (current != null) {
-            final syncedTermsVersion = syncData['terms_version'] as String?;
             final syncedEzygoId = syncData['id']?.toString();
             authNotifier.updateState(
               current.copyWith(
                 ezygoToken: EncryptedValue.fromPlaintext(syncedToken),
-                termsVersion: syncedTermsVersion,
+                termsVersion: hasSyncedTerms
+                    ? syncedTermsVersion
+                    : current.termsVersion,
+                clearTermsVersion: hasSyncedTerms && syncedTermsVersion == null,
+                deferTermsEnforcement:
+                    !hasSyncedTerms && current.deferTermsEnforcement,
                 ezygoId: syncedEzygoId,
               ),
             );

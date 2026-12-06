@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +7,7 @@ import 'package:ghostclass/config/app_config.dart';
 import 'package:ghostclass/logic/app_exception.dart';
 import 'package:ghostclass/logic/encrypted_value.dart';
 import 'package:ghostclass/logic/error_utils.dart';
+import 'package:ghostclass/logic/terms_utils.dart';
 import 'package:ghostclass/models/institution.dart';
 import 'package:ghostclass/models/user.dart';
 import 'package:ghostclass/providers/academic_context_service.dart';
@@ -73,6 +75,7 @@ class AuthenticatedUser {
     this.profile,
     this.isSyncing = false,
     this.isUpdatingSettings = false,
+    this.deferTermsEnforcement = false,
   });
   final String supabaseUserId;
   final EncryptedValue ezygoToken;
@@ -84,7 +87,13 @@ class AuthenticatedUser {
   final bool isSyncing;
   final bool isUpdatingSettings;
 
-  bool get termsAccepted => termsVersion == AppConfig.termsVersion;
+  /// Defers forcing `/accept-terms` while local terms state is missing or stale
+  /// and the backend server has not yet confirmed the user's terms version.
+  final bool deferTermsEnforcement;
+
+  bool get termsAccepted =>
+      deferTermsEnforcement ||
+      isTermsVersionAccepted(termsVersion, AppConfig.termsVersion);
 
   String get maskedToken {
     final token = ezygoToken.value;
@@ -98,10 +107,12 @@ class AuthenticatedUser {
     String? ezygoId,
     String? username,
     String? termsVersion,
+    bool clearTermsVersion = false,
     UserSettings? settings,
     UserProfile? profile,
     bool? isSyncing,
     bool? isUpdatingSettings,
+    bool? deferTermsEnforcement,
   }) {
     return AuthenticatedUser(
       supabaseUserId: supabaseUserId ?? this.supabaseUserId,
@@ -109,10 +120,14 @@ class AuthenticatedUser {
       settings: settings ?? this.settings,
       ezygoId: ezygoId ?? this.ezygoId,
       username: username ?? this.username,
-      termsVersion: termsVersion ?? this.termsVersion,
+      termsVersion: clearTermsVersion
+          ? null
+          : (termsVersion ?? this.termsVersion),
       profile: profile ?? this.profile,
       isSyncing: isSyncing ?? this.isSyncing,
       isUpdatingSettings: isUpdatingSettings ?? this.isUpdatingSettings,
+      deferTermsEnforcement:
+          deferTermsEnforcement ?? this.deferTermsEnforcement,
     );
   }
 
@@ -129,7 +144,8 @@ class AuthenticatedUser {
           settings == other.settings &&
           profile == other.profile &&
           isSyncing == other.isSyncing &&
-          isUpdatingSettings == other.isUpdatingSettings;
+          isUpdatingSettings == other.isUpdatingSettings &&
+          deferTermsEnforcement == other.deferTermsEnforcement;
 
   @override
   int get hashCode =>
@@ -141,7 +157,8 @@ class AuthenticatedUser {
       settings.hashCode ^
       profile.hashCode ^
       isSyncing.hashCode ^
-      isUpdatingSettings.hashCode;
+      isUpdatingSettings.hashCode ^
+      deferTermsEnforcement.hashCode;
 }
 
 // ─── Auth Notifier ────────────────────────────────────────────────────────────
@@ -328,9 +345,10 @@ class AuthNotifier extends AsyncNotifier<AuthenticatedUser?>
 
       if (bridgeResponse.statusCode != 200 &&
           bridgeResponse.statusCode != 201) {
-        final data = bridgeResponse.data as Map<String, dynamic>?;
+        final rawData = bridgeResponse.data;
+        final data = _tryDecodeMap(rawData);
         final isTransientSecurity = isTransientSecurityPayload(data);
-        final errorMsg = formatApiError(data, 'Secure Session');
+        final errorMsg = formatApiError(data ?? rawData, 'Secure Session');
         throw AppException(
           message: isTransientSecurity
               ? 'Device verification is temporarily unavailable. Please retry in a few moments.'
@@ -345,7 +363,14 @@ class AuthNotifier extends AsyncNotifier<AuthenticatedUser?>
         );
       }
 
-      final bridgeData = bridgeResponse.data as Map<String, dynamic>;
+      final bridgeData = _tryDecodeMap(bridgeResponse.data);
+      if (bridgeData == null) {
+        throw const AppException(
+          message:
+              'Received an unexpected response from the authentication server. Please try again.',
+          type: AppExceptionType.server,
+        );
+      }
 
       if (kDebugMode) {
         AppLogger.d(
@@ -353,8 +378,10 @@ class AuthNotifier extends AsyncNotifier<AuthenticatedUser?>
         );
       }
 
-      final sessionData =
-          (bridgeData['session'] ?? bridgeData) as Map<String, dynamic>?;
+      final rawSession = bridgeData['session'] ?? bridgeData;
+      final sessionData = rawSession is Map
+          ? rawSession.cast<String, dynamic>()
+          : null;
       final refreshToken = sessionData?['refresh_token'] as String?;
       if (refreshToken == null) {
         throw const AppException(
@@ -383,7 +410,8 @@ class AuthNotifier extends AsyncNotifier<AuthenticatedUser?>
           : UserSettings.defaults();
 
       final ezygoId = (bridgeData['id'] ?? bridgeData['user_id'])?.toString();
-      final termsVersion = _extractTermsVersion(bridgeData);
+      final hasBridgeTerms = hasTermsVersionKey(bridgeData);
+      final termsVersion = extractTermsVersion(bridgeData);
       final ezygoToken = (bridgeData['ezygo_token'] as String?) ?? '';
 
       final initialSem =
@@ -505,7 +533,10 @@ class AuthNotifier extends AsyncNotifier<AuthenticatedUser?>
 
       final profileService = ref.read(profileServiceProvider);
       if (profileService.hasRenderableLocalProfile(cachedUser.profile)) {
-        state = AsyncValue.data(cachedUser);
+        final initialUser = (!hasBridgeTerms && !cachedUser.termsAccepted)
+            ? cachedUser.copyWith(deferTermsEnforcement: true)
+            : cachedUser;
+        state = AsyncValue.data(initialUser);
         AppLogger.safeUnawait(
           Future.microtask(() => refreshProfile(force: true)).catchError((
             Object e,
@@ -704,6 +735,23 @@ class AuthNotifier extends AsyncNotifier<AuthenticatedUser?>
     }
   }
 
+  static Map<String, dynamic>? _tryDecodeMap(dynamic data) {
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) return data.cast<String, dynamic>();
+    if (data is String) {
+      final trimmed = data.trim();
+      if (trimmed.isEmpty) return null;
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) return decoded.cast<String, dynamic>();
+      } on FormatException {
+        return null;
+      }
+    }
+    return null;
+  }
+
   // ─── Delegation Facades ────────────────────────────────────────────────────
 
   Future<void> refreshProfile({bool force = false}) => ref
@@ -737,15 +785,4 @@ class AuthNotifier extends AsyncNotifier<AuthenticatedUser?>
 
   Future<List<Institution>> fetchInstitutions() =>
       ref.read(academicContextServiceProvider.notifier).fetchInstitutions();
-
-  // ─── Private Helpers ───────────────────────────────────────────────────────
-
-  String? _extractTermsVersion(Map<String, dynamic> data) {
-    if (data['terms_version'] != null) return data['terms_version'].toString();
-    final profile = data['profile'] as Map<dynamic, dynamic>?;
-    if (profile != null && profile['terms_version'] != null) {
-      return profile['terms_version'].toString();
-    }
-    return null;
-  }
 }

@@ -131,9 +131,13 @@ describe("useTrackingCount", () => {
     expect(result.current.data).toBe(0);
     expect(logger.error).toHaveBeenCalled();
     expect(Sentry.captureException).toHaveBeenCalledWith(
-      mockError,
+      expect.objectContaining({
+        message: "DB Error",
+      }),
       expect.any(Object),
     );
+    const capturedErr = vi.mocked(Sentry.captureException).mock.calls[0]?.[0];
+    expect(capturedErr).toBeInstanceOf(Error);
   });
 
   it("should return 0 if count is null", async () => {

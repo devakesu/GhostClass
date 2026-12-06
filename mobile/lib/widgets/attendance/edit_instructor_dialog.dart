@@ -48,8 +48,7 @@ class _EditInstructorDialogState extends ConsumerState<EditInstructorDialog> {
 
   Future<void> _handleSave() async {
     final name = utils.normalizePersonName(_controller.text);
-    if (name.isEmpty) return;
-    if (name.length > 100) return;
+    if (name.length < 2 || name.length > 100) return;
 
     setState(() => _isSaving = true);
 
@@ -76,16 +75,23 @@ class _EditInstructorDialogState extends ConsumerState<EditInstructorDialog> {
 
       if (mounted) Navigator.pop(context);
     } on Object catch (e, st) {
-      AppLogger.eWithContext(
-        'EditInstructorDialog: Save failed',
-        error: e,
-        stackTrace: st,
-        tags: {'feature': 'attendance_instructor', 'action': 'save_instructor'},
-        extras: {
-          'course.code': widget.courseCode,
-          'course.name': widget.courseName,
-        },
-      );
+      if (isValidationOrClientError(e) || isEzygoOutageOrCancellation(e)) {
+        AppLogger.w('EditInstructorDialog: Save rejected/skipped: $e');
+      } else {
+        AppLogger.eWithContext(
+          'EditInstructorDialog: Save failed',
+          error: e,
+          stackTrace: st,
+          tags: {
+            'feature': 'attendance_instructor',
+            'action': 'save_instructor',
+          },
+          extras: {
+            'course.code': widget.courseCode,
+            'course.name': widget.courseName,
+          },
+        );
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(formatApiError(e, 'saving instructor'))),
@@ -301,13 +307,17 @@ class _EditInstructorDialogState extends ConsumerState<EditInstructorDialog> {
                               ).colorScheme.onSurface.withValues(alpha: 0.02),
                             ),
                             validator: (val) {
-                              if (val == null || val.trim().isEmpty) {
+                              final trimmed = val?.trim() ?? '';
+                              if (trimmed.isEmpty) {
                                 return 'Required';
                               }
-                              if (val.trim().length > 100) {
+                              if (trimmed.length < 2) {
+                                return 'Min 2 characters';
+                              }
+                              if (trimmed.length > 100) {
                                 return 'Max 100 characters';
                               }
-                              if (!utils.isValidPersonName(val)) {
+                              if (!utils.isValidPersonName(trimmed)) {
                                 return 'Name contains invalid characters';
                               }
                               return null;

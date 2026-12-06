@@ -41,7 +41,7 @@ void main() {
         overrides: [
           authProvider.overrideWith(() => MockAuthNotifier(mockUser)),
           institutionsProvider.overrideWith(
-            (ref) => Future.value([
+            (ref) => Future.syncValue([
               const Institution(id: 1, name: 'Test Univ', role: 'institution'),
             ]),
           ),
@@ -125,7 +125,7 @@ void main() {
         overrides: [
           authProvider.overrideWith(() => MockAuthNotifier(mockUser)),
           institutionsProvider.overrideWith(
-            (ref) => Future.value([
+            (ref) => Future.syncValue([
               const Institution(id: 1, name: 'Test Univ', role: 'institution'),
             ]),
           ),

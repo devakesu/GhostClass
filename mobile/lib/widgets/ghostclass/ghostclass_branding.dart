@@ -1,4 +1,5 @@
 import 'package:ghostclass/config/app_config.dart';
+import 'package:ghostclass/theme/material_shades.dart';
 import 'package:ghostclass/widgets/footer/footer_action_button.dart';
 import 'package:ghostclass/widgets/transparency_badge.dart';
 import 'package:go_router/go_router.dart';
@@ -95,7 +96,7 @@ class GhostClassBranding extends StatelessWidget {
                 label: 'Star on GitHub',
                 color: Theme.of(context).brightness == Brightness.dark
                     ? Colors.amber
-                    : Colors.amber.shade700,
+                    : MaterialShades.amber700,
                 onTap: () => _launchUrl(githubUrl),
               ),
             ],

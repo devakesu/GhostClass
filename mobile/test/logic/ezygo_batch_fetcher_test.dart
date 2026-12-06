@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostclass/logic/app_exception.dart';
@@ -424,6 +426,53 @@ void main() {
             options: any(named: 'options'),
           ),
         ).called(2);
+      },
+    );
+
+    test(
+      'clearAll(abortQueue: false) clears cache without rejecting queued requests',
+      () async {
+        final fetcher = createFetcher();
+        final gate = Completer<Response<dynamic>>();
+        var calls = 0;
+
+        when(
+          () => mockDio.request<dynamic>(
+            any(),
+            data: any(named: 'data'),
+            options: any(named: 'options'),
+          ),
+        ).thenAnswer((inv) {
+          calls++;
+          if (calls <= 3) return gate.future;
+          final path = inv.positionalArguments[0] as String;
+          return Future.syncValue(
+            Response<dynamic>(
+              requestOptions: RequestOptions(path: path),
+              statusCode: 200,
+              data: {'path': path},
+            ),
+          );
+        });
+
+        final f1 = fetcher.fetch(path: '/p1', token: 'token');
+        final f2 = fetcher.fetch(path: '/p2', token: 'token');
+        final f3 = fetcher.fetch(path: '/p3', token: 'token');
+        final queued = fetcher.fetch(path: '/p4', token: 'token');
+
+        await Future<void>.delayed(Duration.zero);
+        fetcher.clearAll(abortQueue: false);
+
+        gate.complete(
+          Response<dynamic>(
+            requestOptions: RequestOptions(path: '/early'),
+            statusCode: 200,
+            data: {'ok': true},
+          ),
+        );
+
+        final results = await Future.wait([f1, f2, f3, queued]);
+        expect(results[3].data, {'path': '/p4'});
       },
     );
   });

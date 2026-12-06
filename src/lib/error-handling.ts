@@ -4,6 +4,7 @@
 
 import { Course } from "@/types";
 import { PostgrestError } from "@supabase/supabase-js";
+import * as Sentry from "@sentry/nextjs";
 
 /**
  * Normalizes any caught error value into a standard Error instance.
@@ -24,6 +25,59 @@ export function toError(err: unknown): Error {
     return new Error((err as { message: string }).message);
   }
   return new Error(String(err ?? "Unknown error"));
+}
+
+/**
+ * Returns true when a Supabase/fetch failure was caused by an aborted request
+ * (e.g., component unmount, route change, or browser tab backgrounding).
+ */
+export function isSupabaseAbortError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const raw = error as { name?: unknown; message?: unknown };
+  const name = typeof raw.name === "string" ? raw.name : "";
+  const message = typeof raw.message === "string" ? raw.message : "";
+  const lower = message.toLowerCase();
+  return (
+    name === "AbortError" ||
+    lower.includes("aborterror") ||
+    lower.includes("fetch is aborted") ||
+    lower.includes("the user aborted a request") ||
+    lower.includes("signal is aborted")
+  );
+}
+
+/**
+ * Wraps plain PostgREST error objects into a real Error instance preserving
+ * Supabase fields (`code`, `details`, `hint`) for clean Sentry serialization.
+ */
+export function toNormalizedPostgrestError(error: unknown): Error {
+  const err = toError(error);
+  if (error && typeof error === "object") {
+    const pg = error as Partial<PostgrestError>;
+    if (
+      err.name === "Error" &&
+      ("code" in pg || "details" in pg || "hint" in pg)
+    ) {
+      err.name = "PostgrestError";
+    }
+    Object.assign(err, error);
+  }
+  return err;
+}
+
+/**
+ * Captures non-abort Supabase query/mutation errors to Sentry with normalized
+ * Error objects so Sentry does not fall back to "<unknown>".
+ */
+export function captureSupabaseException(
+  error: unknown,
+  context?: Parameters<typeof Sentry.captureException>[1],
+): Error {
+  const normalized = toNormalizedPostgrestError(error);
+  if (!isSupabaseAbortError(error)) {
+    Sentry.captureException(normalized, context);
+  }
+  return normalized;
 }
 
 /**

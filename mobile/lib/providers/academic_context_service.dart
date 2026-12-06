@@ -239,6 +239,13 @@ class AcademicContextService extends Notifier<void> {
     final storage = ref.read(secureStorageProvider);
     final response = await api.getInstitutions(storage);
 
+    if (response.statusCode == 401) {
+      throw const AppException(
+        message: 'Session expired. Please log in again.',
+        type: AppExceptionType.unauthorized,
+        statusCode: 401,
+      );
+    }
     if (response.statusCode != 200) {
       throw Exception(formatApiError(response.data, 'Institution Fetch'));
     }

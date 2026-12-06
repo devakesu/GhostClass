@@ -3,6 +3,7 @@ import 'package:ghostclass/logic/attendance_utils.dart' as utils;
 import 'package:ghostclass/logic/error_utils.dart';
 import 'package:ghostclass/providers/dashboard_provider.dart';
 import 'package:ghostclass/services/api_service.dart';
+import 'package:ghostclass/theme/material_shades.dart';
 import 'package:ghostclass/widgets/service_toast.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -162,14 +163,14 @@ class _AddCourseDialogState extends ConsumerState<AddCourseDialog> {
                               style: GoogleFonts.manrope(
                                 fontSize: 13,
                                 fontWeight: FontWeight.bold,
-                                color: Colors.amber.shade800,
+                                color: MaterialShades.amber800,
                               ),
                             ),
                             Text(
                               'Please enter valid data. Spamming is strictly prohibited.',
                               style: GoogleFonts.manrope(
                                 fontSize: 11,
-                                color: Colors.amber.shade800.withValues(
+                                color: MaterialShades.amber800.withValues(
                                   alpha: 0.8,
                                 ),
                               ),

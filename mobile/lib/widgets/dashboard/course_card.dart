@@ -3,6 +3,7 @@ import 'package:ghostclass/models/course_details.dart';
 import 'package:ghostclass/models/course_instructor.dart';
 import 'package:ghostclass/models/dashboard_stats.dart';
 import 'package:ghostclass/theme/app_theme.dart';
+import 'package:ghostclass/theme/material_shades.dart';
 import 'package:ghostclass/widgets/attendance/edit_instructor_dialog.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -418,8 +419,8 @@ class CourseCard extends StatelessWidget {
                                       color:
                                           Theme.of(context).brightness ==
                                               Brightness.dark
-                                          ? Colors.amber.shade400
-                                          : Colors.amber.shade700,
+                                          ? MaterialShades.amber400
+                                          : MaterialShades.amber700,
                                     ),
                                     const SizedBox(width: 8),
                                     Text(
@@ -430,8 +431,8 @@ class CourseCard extends StatelessWidget {
                                         color:
                                             Theme.of(context).brightness ==
                                                 Brightness.dark
-                                            ? Colors.amber.shade400
-                                            : Colors.amber.shade700,
+                                            ? MaterialShades.amber400
+                                            : MaterialShades.amber700,
                                       ),
                                     ),
                                   ],

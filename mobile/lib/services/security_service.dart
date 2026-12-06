@@ -363,21 +363,29 @@ class SecurityService {
           final appCheckError =
               response.requestOptions.extra['appCheckError'] as String?;
 
-          AppLogger.e(
-            'SecurityService: Integrity verification failed. Reason: $reason',
-            Exception(reason),
-          );
+          final details = <String, dynamic>{
+            'type': 'security',
+            'reason': reason,
+            'action': action,
+            'criticalRisk': criticalRisk,
+            'appCheckError': appCheckError,
+          };
+
+          if (isTransientSecurityPayload(details)) {
+            AppLogger.w(
+              'SecurityService: Transient integrity verification failure. Reason: $reason',
+            );
+          } else {
+            AppLogger.e(
+              'SecurityService: Integrity verification failed. Reason: $reason',
+              Exception(reason),
+            );
+          }
 
           throw AppException(
             message: reason,
             type: AppExceptionType.unauthorized,
-            details: {
-              'type': 'security',
-              'reason': reason,
-              'action': action,
-              'criticalRisk': criticalRisk,
-              'appCheckError': appCheckError,
-            },
+            details: details,
           );
         }
 

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ghostclass/config/app_config.dart';
 import 'package:ghostclass/firebase_options.dart';
+import 'package:ghostclass/logic/firebase_initializer.dart';
 import 'package:ghostclass/logic/network_utils.dart';
 import 'package:ghostclass/logic/security_initializer.dart';
 import 'package:ghostclass/providers/theme_provider.dart';
@@ -58,11 +59,7 @@ Future<void> _initializeFirebase() async {
   }
 }
 
-class FirebaseInitializer {
-  FirebaseInitializer._();
-  static Future<void>? _initFuture;
-  static Future<void>? get initFuture => _initFuture;
-}
+// FirebaseInitializer moved to lib/logic/firebase_initializer.dart to avoid circular imports.
 
 void main() async {
   SentryWidgetsFlutterBinding.ensureInitialized();
@@ -106,7 +103,7 @@ void main() async {
   };
 
   // Initialize Firebase & App Check asynchronously in the background
-  FirebaseInitializer._initFuture = () async {
+  FirebaseInitializer.initFuture = () async {
     try {
       await _initializeFirebase();
 

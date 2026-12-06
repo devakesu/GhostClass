@@ -47,6 +47,8 @@ Sentry.init({
     "Failed to load Turnstile",
     "600010",
     "110200",
+    // Brave / Firefox on iOS injected reader scripts on third-party pages
+    /__firefox__/,
     // Browser extensions injecting scripts blocked by CSP unsafe-eval
     /Refused to evaluate a string as JavaScript because 'unsafe-eval'/,
     // Next.js App Router RSC cache header parse error from malformed client navigations

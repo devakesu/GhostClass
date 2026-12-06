@@ -1,5 +1,6 @@
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:ghostclass/theme/app_theme.dart';
+import 'package:ghostclass/theme/material_shades.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -80,40 +81,40 @@ class HelpScreen extends StatelessWidget {
             const SizedBox(height: 24),
             const _MockCourseCard(),
             const SizedBox(height: 24),
-            _LegendBox(
+            const _LegendBox(
               title: 'Counts Legend',
               items: [
                 _LegendItem(
-                  color: Colors.green.shade500,
+                  color: MaterialShades.green500,
                   label: 'Green number',
                   description: 'Official present count from EzyGo',
                 ),
                 _LegendItem(
-                  color: Colors.orange.shade500,
+                  color: MaterialShades.orange500,
                   label: 'Orange +N',
                   description: 'Correction entries (does NOT add to total)',
                 ),
                 _LegendItem(
-                  color: Colors.blue.shade500,
+                  color: MaterialShades.blue500,
                   label: 'Blue +N',
                   description: 'Extra present classes (adds to total)',
                 ),
                 _LegendItem(
-                  color: Colors.red.shade500,
+                  color: MaterialShades.red500,
                   label: 'Red number',
                   description: 'Official absent count from EzyGo',
                 ),
                 _LegendItem(
-                  color: Colors.orange.shade500,
+                  color: MaterialShades.orange500,
                   label: 'Orange -N',
                   description: 'Correction entries (cancels absences)',
                 ),
                 _LegendItem(
-                  color: Colors.blue.shade500,
+                  color: MaterialShades.blue500,
                   label: 'Blue +N',
                   description: 'Extra absent classes (adds to total)',
                 ),
-                const _LegendItem(
+                _LegendItem(
                   color: Colors.transparent,
                   label: 'Total + Blue +N',
                   description: 'Official total + extra sessions added',
@@ -122,21 +123,21 @@ class HelpScreen extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            _LegendBox(
+            const _LegendBox(
               title: 'Progress Bar Legend',
               items: [
-                const _LegendItem(
+                _LegendItem(
                   color: Color(0xFF0EA5E9),
                   label: 'Sky blue bar',
                   description: 'Official attendance percentage',
                 ),
                 _LegendItem(
-                  color: Colors.green.shade500,
+                  color: MaterialShades.green500,
                   label: 'Green overlay',
                   description: 'Tracking GAIN (adjusted % is higher)',
                 ),
                 _LegendItem(
-                  color: Colors.red.shade700,
+                  color: MaterialShades.red700,
                   label: 'Deep red overlay',
                   description: 'Tracking LOSS (adjusted % is lower)',
                 ),
@@ -146,8 +147,8 @@ class HelpScreen extends StatelessWidget {
             _LegendBox(
               title: 'Bunk Calculator',
               items: [
-                _LegendItem(
-                  color: Colors.blue.shade600,
+                const _LegendItem(
+                  color: MaterialShades.blue600,
                   label: 'Safe (Official)',
                   description: 'Based only on data from EzyGo',
                 ),
@@ -168,18 +169,18 @@ class HelpScreen extends StatelessWidget {
               title: 'Correction vs Extra',
             ),
             const SizedBox(height: 16),
-            _DiffCard(
+            const _DiffCard(
               title: 'Correction',
-              color: Colors.orange.shade600,
+              color: MaterialShades.orange600,
               description:
                   'Used when EzyGo marked you absent but you were actually present. It does NOT add to the total class count. Shown in orange on the course card.',
               example:
                   'Example: "You attended class but EzyGo shows Absent. Add a Correction → Present to fix the percentage without affecting the total."',
             ),
             const SizedBox(height: 12),
-            _DiffCard(
+            const _DiffCard(
               title: 'Extra',
-              color: Colors.blue.shade600,
+              color: MaterialShades.blue600,
               description:
                   "Used for classes EzyGo doesn't know about yet. It ADDS to the total class count. Shown in blue on the course card.",
               example:
@@ -203,34 +204,34 @@ class HelpScreen extends StatelessWidget {
             const SizedBox(height: 24),
             const _MockAttendanceChart(),
             const SizedBox(height: 24),
-            _LegendBox(
+            const _LegendBox(
               title: 'Chart Legend',
               items: [
                 _LegendItem(
-                  color: Colors.green.shade600,
+                  color: MaterialShades.green600,
                   label: 'Official Green',
                   description: 'Above target (safe)',
                 ),
                 _LegendItem(
-                  color: Colors.red.shade600,
+                  color: MaterialShades.red600,
                   label: 'Official Red',
                   description: 'Below target (danger)',
                 ),
                 _LegendItem(
                   isStriped: true,
-                  color: Colors.green.shade500,
+                  color: MaterialShades.green500,
                   label: 'Striped Green',
                   description: 'Tracking GAIN (overlay)',
                 ),
                 _LegendItem(
                   isStriped: true,
-                  color: Colors.red.shade500,
+                  color: MaterialShades.red500,
                   label: 'Striped Red',
                   description: 'Tracking LOSS (overlay)',
                 ),
                 _LegendItem(
                   isDashed: true,
-                  color: Colors.amber.shade500,
+                  color: MaterialShades.amber500,
                   label: 'Dashed amber line',
                   description: 'Your attendance target (default 75%)',
                 ),
@@ -997,7 +998,7 @@ class _MockAttendanceChart extends StatelessWidget {
                 CustomPaint(
                   size: const Size(double.infinity, 2),
                   painter: _DashedLinePainter(
-                    color: Colors.amber.shade400.withValues(alpha: 0.7),
+                    color: MaterialShades.amber400.withValues(alpha: 0.7),
                   ),
                 ),
                 Padding(
@@ -1008,7 +1009,7 @@ class _MockAttendanceChart extends StatelessWidget {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.amber.shade700,
+                      color: MaterialShades.amber700,
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(

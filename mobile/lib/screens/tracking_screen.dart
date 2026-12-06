@@ -154,10 +154,15 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
         final supabaseClient = ref.read(supabaseClientProvider);
         final apiService = ref.read(apiServiceProvider);
         final trackingNotifier = ref.read(trackingProvider.notifier);
+        final hydrationNotifier = ref.read(
+          profileHydrationServiceProvider.notifier,
+        );
         try {
           await runUnifiedPullToRefresh(
-            invalidateNotifications: () =>
-                ref.invalidate(notificationsProvider),
+            invalidateNotifications: () {
+              if (!mounted) return;
+              ref.invalidate(notificationsProvider);
+            },
             logLabel: 'TrackingScreen',
             refreshProfile: () => authNotifier.refreshProfile(force: true),
             syncCron: () async {
@@ -168,9 +173,7 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
             },
             onSyncResult: (result) {
               if (result is CronSyncResult && result.hasChanges) {
-                ref
-                    .read(profileHydrationServiceProvider.notifier)
-                    .handleCronSyncResult(result);
+                hydrationNotifier.handleCronSyncResult(result);
               }
             },
             refreshData: trackingNotifier.refresh,

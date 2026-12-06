@@ -74,7 +74,9 @@ String formatApiError(dynamic response, String context) {
   if (status == 401 ||
       code == '401' ||
       lower.contains('unauthorized') ||
-      lower.contains('unauthenticated')) {
+      lower.contains('unauthenticated') ||
+      lower.contains('token expired') ||
+      lower.contains('expired token')) {
     return 'Session expired. Please log in again.';
   }
 
@@ -188,6 +190,10 @@ bool isTransientAppCheckFailure(dynamic input) {
       msg.contains('internal google server error') ||
       msg.contains('google_server_unavailable') ||
       msg.contains('-12') ||
+      msg.contains('unable to resolve host') ||
+      msg.contains('no address associated with hostname') ||
+      msg.contains('failed host lookup') ||
+      msg.contains('socketexception') ||
       msg.contains('unavailable');
 }
 
@@ -200,4 +206,76 @@ bool isTransientSecurityPayload(Map<String, dynamic>? data) {
   return isTransientAppCheckFailure(reason) ||
       isTransientAppCheckFailure(error) ||
       isTransientAppCheckFailure(appCheckError);
+}
+
+/// Returns true for expected EzyGo circuit-breaker locks or internal queue
+/// cancellations that should not be reported as unhandled Sentry errors.
+bool isEzygoOutageOrCancellation(Object error) {
+  if (error is DioException) {
+    if (error.type == DioExceptionType.cancel ||
+        error.response?.statusCode == 503) {
+      return true;
+    }
+  }
+  final msg = error.toString();
+  return msg.contains('EzyGo Outage Lock') ||
+      msg.contains('Outage Lock') ||
+      msg.contains('Ezygo fetch queue cleared') ||
+      msg.contains('Security Verification Required');
+}
+
+/// Returns true when [error] represents a 4xx validation or client error.
+bool isValidationOrClientError(Object error) {
+  if (error is DioException) {
+    final code = error.response?.statusCode;
+    if (code != null && code >= 400 && code < 500) return true;
+  }
+  if (error is AppException) {
+    final code = error.statusCode;
+    if (code != null && code >= 400 && code < 500) return true;
+  }
+  return false;
+}
+
+/// Returns true when [error] represents an authentication/token expiry failure.
+bool isUnauthorizedError(Object error) {
+  if (error is AppException && error.type == AppExceptionType.unauthorized) {
+    return true;
+  }
+  if (error is DioException && error.response?.statusCode == 401) {
+    return true;
+  }
+  return false;
+}
+
+/// Distinguishes explicit HTTP 401 token expiry responses from malformed HTML,
+/// gateway errors, or server outages.
+bool isExplicitTokenExpiredResponse(int? statusCode, dynamic data) {
+  if (statusCode != 401) return false;
+  if (data == null) return true;
+  if (data is String) {
+    final lower = data.trim().toLowerCase();
+    if (lower.contains('<html') ||
+        lower.contains('<!doctype') ||
+        lower.contains('cloudflare')) {
+      return false;
+    }
+    if (lower.isEmpty) return true;
+    return lower.contains('token') ||
+        lower.contains('expired') ||
+        lower.contains('unauthorized') ||
+        lower.contains('unauthenticated');
+  }
+  if (data is Map) {
+    final rawMsg = (data['message'] ?? data['error'] ?? data['detail'] ?? '')
+        .toString();
+    final lower = rawMsg.trim().toLowerCase();
+    if (lower.isEmpty) return true;
+    return lower.contains('token') ||
+        lower.contains('expired') ||
+        lower.contains('unauthorized') ||
+        lower.contains('unauthenticated') ||
+        lower.contains('invalid');
+  }
+  return false;
 }

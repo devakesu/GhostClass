@@ -10,9 +10,9 @@ import 'package:ghostclass/config/app_config.dart';
 import 'package:ghostclass/logic/app_exception.dart';
 import 'package:ghostclass/logic/attendance_utils.dart';
 import 'package:ghostclass/logic/error_utils.dart';
+import 'package:ghostclass/logic/firebase_initializer.dart';
 import 'package:ghostclass/logic/security_utils.dart';
 import 'package:ghostclass/logic/support_helper.dart';
-import 'package:ghostclass/main.dart';
 import 'package:ghostclass/providers/academic_provider.dart';
 import 'package:ghostclass/providers/app_update_provider.dart';
 import 'package:ghostclass/providers/auth_provider.dart';
@@ -76,7 +76,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
     final cache = startupFlow.startupCache;
     if (cache is _StartupSnapshot &&
         _canUseStartupCache(sessionKey, startupFlow)) {
-      return Future<_StartupSnapshot>.value(cache);
+      return Future<_StartupSnapshot>.syncValue(cache);
     }
 
     final inFlight = startupFlow.startupInFlight;
@@ -116,7 +116,13 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
               versionResult = res;
             })
             .catchError((Object e, StackTrace st) {
-              AppLogger.e('SplashScreen: integrityTask failed', e, st);
+              if (e is AppException && e.details?['type'] == 'security') {
+                AppLogger.w(
+                  'SplashScreen: integrityTask failed security check: ${e.message}',
+                );
+              } else {
+                AppLogger.e('SplashScreen: integrityTask failed', e, st);
+              }
               integrityError = e;
               integrityStack = st;
             });
@@ -337,7 +343,13 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
         }
       }
     } on Object catch (e) {
-      AppLogger.e('SplashScreen: Initialization error', e);
+      if (e is AppException && e.details?['type'] == 'security') {
+        AppLogger.w(
+          'SplashScreen: Initialization halted by security check: $e',
+        );
+      } else {
+        AppLogger.e('SplashScreen: Initialization error', e);
+      }
 
       if (!mounted) return;
 
@@ -351,9 +363,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
         final criticalRisk = e.details?['criticalRisk'] == true;
         final appCheckError = e.details?['appCheckError'] as String?;
 
-        AppLogger.e(
+        AppLogger.w(
           'SplashScreen: Security failure detected. Critical: $criticalRisk, AppCheckError: $appCheckError',
-          e,
         );
 
         final isConnectionOrQuota =

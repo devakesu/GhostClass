@@ -3,6 +3,7 @@
 
 import axios from "@/lib/axios";
 import { isAxiosError } from "axios";
+import { useCallback, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Sentry from "@sentry/nextjs";
 import { logger } from "@/lib/logger";
@@ -116,7 +117,7 @@ export function extractAcademicYearValue(raw: unknown): string | null {
   return s.length > 0 ? s : null;
 }
 
-export const useFetchSemester = () => {
+export const useFetchSemester = (options?: { enabled?: boolean }) => {
   const queryClient = useQueryClient();
 
   return useQuery<"even" | "odd" | null>({
@@ -133,6 +134,7 @@ export const useFetchSemester = () => {
         return extractSemesterValue(res.data);
       });
     },
+    enabled: options?.enabled ?? true,
     retry: settingsRetryFn,
     staleTime: 0,
     refetchOnMount: "always",
@@ -140,7 +142,7 @@ export const useFetchSemester = () => {
   });
 };
 
-export const useFetchAcademicYear = () => {
+export const useFetchAcademicYear = (options?: { enabled?: boolean }) => {
   const queryClient = useQueryClient();
 
   return useQuery<string | null>({
@@ -157,6 +159,7 @@ export const useFetchAcademicYear = () => {
         return extractAcademicYearValue(res.data);
       });
     },
+    enabled: options?.enabled ?? true,
     retry: settingsRetryFn,
     staleTime: 0,
     refetchOnMount: "always",
@@ -255,21 +258,41 @@ export const useSetAcademicYear = (options?: {
   });
 };
 
-export const useFetchUserSettings = () => {
-  const semesterQuery = useFetchSemester();
-  const academicYearQuery = useFetchAcademicYear();
+export const useFetchUserSettings = (options?: { enabled?: boolean }) => {
+  const enabled = options?.enabled ?? true;
+  const semesterQuery = useFetchSemester({ enabled });
+  const academicYearQuery = useFetchAcademicYear({ enabled });
+  const refetchSemester = semesterQuery.refetch;
+  const refetchAcademicYear = academicYearQuery.refetch;
 
-  return {
-    data: {
-      semester: semesterQuery.data ?? null,
-      academicYear: academicYearQuery.data ?? null,
-    } as UserSettings,
-    isLoading: semesterQuery.isLoading || academicYearQuery.isLoading,
-    isFetching: semesterQuery.isFetching || academicYearQuery.isFetching,
-    isError: semesterQuery.isError || academicYearQuery.isError,
-    error: semesterQuery.error ?? academicYearQuery.error,
-    refetch: async () => {
-      await Promise.all([semesterQuery.refetch(), academicYearQuery.refetch()]);
-    },
-  };
+  const refetch = useCallback(async () => {
+    await Promise.all([refetchSemester(), refetchAcademicYear()]);
+  }, [refetchSemester, refetchAcademicYear]);
+
+  return useMemo(
+    () => ({
+      data: {
+        semester: semesterQuery.data ?? null,
+        academicYear: academicYearQuery.data ?? null,
+      } as UserSettings,
+      isLoading: semesterQuery.isLoading || academicYearQuery.isLoading,
+      isFetching: semesterQuery.isFetching || academicYearQuery.isFetching,
+      isError: semesterQuery.isError || academicYearQuery.isError,
+      error: semesterQuery.error ?? academicYearQuery.error,
+      refetch,
+    }),
+    [
+      semesterQuery.data,
+      academicYearQuery.data,
+      semesterQuery.isLoading,
+      academicYearQuery.isLoading,
+      semesterQuery.isFetching,
+      academicYearQuery.isFetching,
+      semesterQuery.isError,
+      academicYearQuery.isError,
+      semesterQuery.error,
+      academicYearQuery.error,
+      refetch,
+    ],
+  );
 };

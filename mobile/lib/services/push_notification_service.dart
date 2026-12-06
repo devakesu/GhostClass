@@ -262,7 +262,16 @@ class PushNotificationService {
         await _syncTokenWithBackend(token, force: force);
       }
     } on Object catch (e, st) {
-      AppLogger.e('PushNotificationService: syncToken failed', e, st);
+      final msg = e.toString();
+      if (msg.contains('IOException') ||
+          msg.contains('SERVICE_NOT_AVAILABLE') ||
+          msg.contains('MISSING_INSTANCEID_SERVICE') ||
+          msg.contains('TOO_MANY_REGISTRATIONS') ||
+          msg.contains('FIS_AUTH_ERROR')) {
+        AppLogger.w('PushNotificationService: Transient syncToken failure: $e');
+      } else {
+        AppLogger.e('PushNotificationService: syncToken failed', e, st);
+      }
     }
   }
 

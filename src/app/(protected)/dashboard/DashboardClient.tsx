@@ -597,7 +597,9 @@ export default function DashboardClient({
   // see the latest data without needing their own round-trip.
   useEffect(() => {
     if (rawProfile) {
-      queryClient.setQueryData(["profile"], rawProfile);
+      if (queryClient.getQueryData?.(["profile"]) !== rawProfile) {
+        queryClient.setQueryData(["profile"], rawProfile);
+      }
 
       const userClass = rawProfile.class as
         | { id?: string | number; name?: string; sem?: string; year?: string }
@@ -972,7 +974,7 @@ export default function DashboardClient({
   useEffect(() => {
     if (!isShifting) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Intentional state reset when shifting ends
-      setHasRefetchedAllCourses(false);
+      setHasRefetchedAllCourses((prev) => (prev ? false : prev));
       return;
     }
 
@@ -1445,6 +1447,8 @@ export default function DashboardClient({
                   allCourseSummaries as Record<string, unknown>
                 }
                 profile={profile ?? null}
+                semester={ezygoSemester ?? null}
+                academicYear={ezygoYear ?? null}
                 onEditInstructor={(
                   course: DashboardCourse,
                   _name: string,

@@ -5,15 +5,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostclass/config/app_config.dart';
 import 'package:ghostclass/services/dio_service.dart';
+import 'package:ghostclass/services/stealth_headers_service.dart';
 import 'package:mocktail/mocktail.dart';
 
 class MockFirebaseAppCheck extends Mock implements FirebaseAppCheck {}
 
 class MockHttpClientAdapter extends Mock implements HttpClientAdapter {}
 
+class MockStealthHeadersService extends Mock implements StealthHeadersService {}
+
 void main() {
   late MockFirebaseAppCheck mockAppCheck;
   late MockHttpClientAdapter mockAdapter;
+  late MockStealthHeadersService mockStealthHeaders;
   late ProviderContainer container;
   late DioService dioService;
 
@@ -24,9 +28,17 @@ void main() {
   setUp(() {
     mockAppCheck = MockFirebaseAppCheck();
     mockAdapter = MockHttpClientAdapter();
+    mockStealthHeaders = MockStealthHeadersService();
+
+    when(
+      () => mockStealthHeaders.getHeaders(url: any(named: 'url')),
+    ).thenAnswer((_) async => <String, String>{});
 
     container = ProviderContainer(
-      overrides: [appCheckProvider.overrideWithValue(mockAppCheck)],
+      overrides: [
+        appCheckProvider.overrideWithValue(mockAppCheck),
+        stealthHeadersServiceProvider.overrideWithValue(mockStealthHeaders),
+      ],
     );
     dioService = container.read(dioServiceProvider);
 
@@ -116,10 +128,10 @@ void main() {
 
       when(
         () => mockAppCheck.getToken(any()),
-      ).thenAnswer((_) => Future.value('new-token'));
+      ).thenAnswer((_) => Future.syncValue('new-token'));
       when(
         () => mockAppCheck.getToken(),
-      ).thenAnswer((_) => Future.value('new-token'));
+      ).thenAnswer((_) => Future.syncValue('new-token'));
 
       await dioService.dio
           .get<dynamic>('/test')
@@ -133,8 +145,10 @@ void main() {
     test('handles empty token case', () async {
       when(
         () => mockAppCheck.getToken(any()),
-      ).thenAnswer((_) => Future.value(''));
-      when(() => mockAppCheck.getToken()).thenAnswer((_) => Future.value(''));
+      ).thenAnswer((_) => Future.syncValue(''));
+      when(
+        () => mockAppCheck.getToken(),
+      ).thenAnswer((_) => Future.syncValue(''));
 
       final options = RequestOptions(
         path: '/test',
@@ -149,5 +163,64 @@ void main() {
         contains('App Check token is empty'),
       );
     });
+
+    test(
+      'emits onUnauthorized on onResponse 401 Token Expired from EzyGo',
+      () async {
+        when(() => mockAdapter.fetch(any(), any(), any())).thenAnswer(
+          (_) async => ResponseBody.fromString(
+            '{"message": "Token Expired"}',
+            401,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          ),
+        );
+
+        var unauthorizedCount = 0;
+        final sub = dioService.onUnauthorized.listen((_) {
+          unauthorizedCount++;
+        });
+
+        final res = await dioService.dio.request<dynamic>(
+          '${AppConfig.ezygoApiRoot}/exams',
+          options: Options(validateStatus: (s) => s != null && s < 600),
+        );
+        await Future<void>.delayed(Duration.zero);
+        await sub.cancel();
+
+        expect(res.statusCode, 401);
+        expect(unauthorizedCount, 1);
+        expect(dioService.consumeExplicitEzygo401(), isTrue);
+      },
+    );
+
+    test(
+      'ignores 401 HTML gateway response when emitting onUnauthorized',
+      () async {
+        when(() => mockAdapter.fetch(any(), any(), any())).thenAnswer(
+          (_) async => ResponseBody.fromString(
+            '<html><body>Bad Gateway</body></html>',
+            401,
+          ),
+        );
+
+        var unauthorizedCount = 0;
+        final sub = dioService.onUnauthorized.listen((_) {
+          unauthorizedCount++;
+        });
+
+        final res = await dioService.dio.request<dynamic>(
+          '${AppConfig.ezygoApiRoot}/exams',
+          options: Options(validateStatus: (s) => s != null && s < 600),
+        );
+        await Future<void>.delayed(Duration.zero);
+        await sub.cancel();
+
+        expect(res.statusCode, 401);
+        expect(unauthorizedCount, 0);
+        expect(dioService.consumeExplicitEzygo401(), isFalse);
+      },
+    );
   });
 }

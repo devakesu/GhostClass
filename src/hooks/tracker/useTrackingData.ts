@@ -2,9 +2,12 @@ import { createClient } from "@/lib/supabase/client";
 import { useQuery } from "@tanstack/react-query";
 import { TrackAttendance, UserProfile } from "@/types";
 import { useFetchAcademicYear, useFetchSemester } from "../users/settings";
-import * as Sentry from "@sentry/nextjs";
 import { redact } from "@/lib/utils";
 import { logger } from "@/lib/logger";
+import {
+  captureSupabaseException,
+  isSupabaseAbortError,
+} from "@/lib/error-handling";
 
 /**
  * React Query hook for fetching user's attendance tracking data.
@@ -72,16 +75,19 @@ export function useTrackingData(
         .order("created_at", { ascending: false });
 
       if (error) {
-        logger.error("Error fetching tracking data:", error);
-
-        Sentry.captureException(error, {
-          tags: { type: "tracking_fetch_error" },
-          extra: {
-            userId: redact("id", String(user?.id ?? "unknown")),
-            semester: resolvedSemester,
-            year: resolvedAcademicYear,
-          },
-        });
+        if (!isSupabaseAbortError(error)) {
+          logger.error("Error fetching tracking data:", error);
+          captureSupabaseException(error, {
+            tags: { type: "tracking_fetch_error" },
+            extra: {
+              userId: redact("id", String(user?.id ?? "unknown")),
+              semester: resolvedSemester,
+              year: resolvedAcademicYear,
+            },
+          });
+        } else {
+          logger.dev("Tracking data fetch aborted");
+        }
 
         return [];
       }

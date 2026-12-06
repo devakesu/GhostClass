@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:ghostclass/models/dashboard_stats.dart';
 import 'package:ghostclass/theme/app_theme.dart';
+import 'package:ghostclass/theme/material_shades.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -302,7 +303,7 @@ class _TrendChartSectionState extends State<TrendChartSection> {
                                 // Global target line (amber)
                                 HorizontalLine(
                                   y: widget.targetPercentage,
-                                  color: Colors.amber.shade700,
+                                  color: MaterialShades.amber700,
                                   dashArray: [5, 5],
                                   label: HorizontalLineLabel(
                                     show: true,
@@ -313,7 +314,7 @@ class _TrendChartSectionState extends State<TrendChartSection> {
                                       fontSize: 11,
                                       fontWeight: FontWeight.w900,
                                       background: Paint()
-                                        ..color = Colors.amber.shade700
+                                        ..color = MaterialShades.amber700
                                         ..strokeWidth = 30
                                         ..strokeCap = StrokeCap.round
                                         ..style = PaintingStyle.fill,
@@ -417,7 +418,7 @@ class _TrendChartSectionState extends State<TrendChartSection> {
                                         BarChartRodStackItem(
                                           targetBandBottom,
                                           targetBandTop,
-                                          Colors.amber.shade700,
+                                          MaterialShades.amber700,
                                         ),
                                     ],
                                     backDrawRodData: BackgroundBarChartRodData(

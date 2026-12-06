@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ghostclass/config/app_config.dart';
 import 'package:ghostclass/logic/attendance_utils.dart' as utils;
+import 'package:ghostclass/logic/error_utils.dart';
 import 'package:ghostclass/providers/auth_provider.dart';
 import 'package:ghostclass/services/api_service.dart';
 import 'package:ghostclass/services/logger.dart';
@@ -111,7 +112,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
         }
       }
     } on Object catch (e, st) {
-      AppLogger.e('ProfileScreen: Save failed', e, st);
+      if (isValidationOrClientError(e)) {
+        AppLogger.w('ProfileScreen: Save rejected: $e');
+      } else {
+        AppLogger.e('ProfileScreen: Save failed', e, st);
+      }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -318,6 +323,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
               validator: (v) {
                 final value = v?.trim() ?? '';
                 if (value.isEmpty) return null;
+                if (value.length < 2) return 'Min 2 characters';
                 if (value.length > 100) return 'Max 100 characters';
                 if (!utils.isValidPersonName(value)) {
                   return 'Name contains invalid characters';

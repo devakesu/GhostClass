@@ -211,7 +211,8 @@ jobs:
         run: |
           set -euo pipefail
           COMPAT_DATE=$(TZ=UTC git log -1 --format=%cd --date=format-local:'%Y-%m-%d' "${{ github.sha }}")
-          ./workers/node_modules/.bin/wrangler deploy workers/ezygo-proxy/index.js \
+          ./workers/node_modules/.bin/wrangler deploy \
+            --config workers/ezygo-proxy/wrangler.jsonc \
             --name "${CF_WORKER_NAME}" \
             --var "EZYGO_API_URL:${NEXT_PUBLIC_BACKEND_URL}" \
             --compatibility-date "${COMPAT_DATE}"
@@ -249,7 +250,8 @@ jobs:
         run: |
           set -euo pipefail
           COMPAT_DATE=$(TZ=UTC git log -1 --format=%cd --date=format-local:'%Y-%m-%d' "${{ github.sha }}")
-          ./workers/node_modules/.bin/wrangler deploy workers/supabase-proxy/index.js \
+          ./workers/node_modules/.bin/wrangler deploy \
+            --config workers/supabase-proxy/wrangler.jsonc \
             --name "${CF_SUPABASE_PROXY_WORKER_NAME}" \
             --var "SUPABASE_URL:${NEXT_PUBLIC_SUPABASE_URL}" \
             --var "ALLOWED_ORIGIN:https://${NEXT_PUBLIC_APP_DOMAIN}" \

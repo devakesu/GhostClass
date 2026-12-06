@@ -133,7 +133,13 @@ class _AttendanceCalendarScreenState
                 ref.read(academicProvider.future),
               ]).timeout(AppConfig.defaultTimeout);
             } on Object catch (e, st) {
-              AppLogger.e('AttendanceCalendarScreen: Retry failed', e, st);
+              if (e is TimeoutException ||
+                  isEzygoOutageOrCancellation(e) ||
+                  isUnauthorizedError(e)) {
+                AppLogger.w('AttendanceCalendarScreen: Retry failed ($e)');
+              } else {
+                AppLogger.e('AttendanceCalendarScreen: Retry failed', e, st);
+              }
               rethrow;
             }
           },

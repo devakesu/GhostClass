@@ -322,6 +322,11 @@ class CircuitBreaker {
       throw error;
     }
 
+    // Upstream 429 rate limits reflect per-egress throttling rather than a global EzyGo outage.
+    if (error instanceof UpstreamServerError && error.status === 429) {
+      throw error;
+    }
+
     await this.onFailure(error);
     throw error;
   }
@@ -447,7 +452,7 @@ class CircuitBreaker {
       Sentry.captureMessage(
         "[Circuit Breaker] Circuit opened — EzyGo API failures exceeded threshold",
         {
-          level: "error",
+          level: "warning",
           extra: {
             failures,
             threshold: this.failureThreshold,
