@@ -5,6 +5,7 @@ import 'package:ghostclass/config/app_config.dart';
 import 'package:ghostclass/logic/app_exception.dart';
 import 'package:ghostclass/logic/encrypted_value.dart';
 import 'package:ghostclass/logic/error_utils.dart';
+import 'package:ghostclass/logic/terms_utils.dart';
 import 'package:ghostclass/models/institution.dart';
 import 'package:ghostclass/models/user.dart';
 import 'package:ghostclass/providers/academic_provider.dart';
@@ -123,7 +124,9 @@ class ProfileHydrationService extends Notifier<void> {
     try {
       await api.acceptTerms(token, version);
       await storage.saveTermsVersion(version);
-      authNotifier.updateState(user.copyWith(termsVersion: version));
+      authNotifier.updateState(
+        user.copyWith(termsVersion: version, deferTermsEnforcement: false),
+      );
       try {
         await AnalyticsService.instance.logAcceptTerms(version);
       } on Object catch (_) {}
@@ -159,13 +162,18 @@ class ProfileHydrationService extends Notifier<void> {
       ref.read(academicProvider.notifier).updateState(localAcademic);
     }
 
+    final startupUser = user.copyWith(
+      isSyncing: !hasAcademic,
+      deferTermsEnforcement: !user.termsAccepted,
+    );
+
     // Trigger profile sync in parallel without blocking startup/splash screen
     AppLogger.safeUnawait(
-      runBackgroundStartupHydration(user),
+      runBackgroundStartupHydration(startupUser),
       'AuthNotifier: background startup hydration',
     );
 
-    return user.copyWith(isSyncing: !hasAcademic);
+    return startupUser;
   }
 
   void invalidateAllScreenProviders({bool includeNotifications = true}) {
@@ -342,7 +350,7 @@ class ProfileHydrationService extends Notifier<void> {
       profileFuture(),
     ]);
     final storedUsername = hydrationReads[0] as String?;
-    final storedTermsVersion = hydrationReads[1] as String?;
+    final storedTermsVersion = normalizeTermsVersion(hydrationReads[1]);
     final hydratedSettings = hydrationReads[2] as UserSettings;
     final hydratedProfile = hydrationReads[3] as UserProfile?;
 
@@ -351,7 +359,8 @@ class ProfileHydrationService extends Notifier<void> {
       ezygoToken: EncryptedValue.fromPlaintext(ezygoToken),
       ezygoId: ezygoIdOverride ?? (matchesIdentity ? storedEzygoUserId : null),
       username: usernameOverride ?? storedUsername,
-      termsVersion: termsVersionOverride ?? storedTermsVersion,
+      termsVersion:
+          normalizeTermsVersion(termsVersionOverride) ?? storedTermsVersion,
       settings: hydratedSettings,
       profile: hydratedProfile,
     );
@@ -509,6 +518,8 @@ class ProfileHydrationService extends Notifier<void> {
         currentUser.profile?.currentYear;
 
     final profile = UserProfile.fromJson(rawProfile);
+    final hasServerTerms = hasTermsVersionKey(data);
+    final extractedTermsVersion = extractTermsVersion(data);
 
     final mergedUser = currentUser.copyWith(
       settings: settings,
@@ -523,7 +534,12 @@ class ProfileHydrationService extends Notifier<void> {
                   data['ezygo_id'])
               ?.toString() ??
           currentUser.ezygoId,
-      termsVersion: _extractTermsVersion(data) ?? currentUser.termsVersion,
+      termsVersion: hasServerTerms
+          ? extractedTermsVersion
+          : currentUser.termsVersion,
+      clearTermsVersion: hasServerTerms && extractedTermsVersion == null,
+      deferTermsEnforcement:
+          !hasServerTerms && currentUser.deferTermsEnforcement,
       username: data['username'] as String? ?? currentUser.username,
     );
 
@@ -603,8 +619,8 @@ class ProfileHydrationService extends Notifier<void> {
             st,
           );
         }),
-      if (mergedUser.termsVersion != null)
-        storage.saveTermsVersion(mergedUser.termsVersion!).catchError((
+      if (hasServerTerms || mergedUser.termsVersion != null)
+        storage.saveTermsVersion(mergedUser.termsVersion ?? '').catchError((
           Object e,
           StackTrace st,
         ) {
@@ -723,14 +739,5 @@ class ProfileHydrationService extends Notifier<void> {
   static bool semestersDiffer(String? s1, String? s2) {
     if (s1 == null || s2 == null) return false;
     return normalizeSem(s1) != normalizeSem(s2);
-  }
-
-  String? _extractTermsVersion(Map<String, dynamic> data) {
-    if (data['terms_version'] != null) return data['terms_version'].toString();
-    final profile = data['profile'] as Map<dynamic, dynamic>?;
-    if (profile != null && profile['terms_version'] != null) {
-      return profile['terms_version'].toString();
-    }
-    return null;
   }
 }

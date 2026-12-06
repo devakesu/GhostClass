@@ -319,10 +319,19 @@ class SecureStorageService {
 
   // ─── Terms Acceptance ───────────────────────────────────────────────────
 
-  Future<void> saveTermsVersion(String version) =>
-      _safeWrite(key: _Keys.termsVersion, value: version);
+  Future<void> saveTermsVersion(String version) {
+    final trimmed = version.trim();
+    return trimmed.isEmpty
+        ? _safeDelete(key: _Keys.termsVersion)
+        : _safeWrite(key: _Keys.termsVersion, value: trimmed);
+  }
 
-  Future<String?> getTermsVersion() => _safeRead(key: _Keys.termsVersion);
+  Future<String?> getTermsVersion() async {
+    final raw = await _safeRead(key: _Keys.termsVersion);
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
 
   // ─── Browser Stealth Info ───────────────────────────────────────────────
 

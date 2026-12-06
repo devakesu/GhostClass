@@ -211,6 +211,17 @@ void main() {
         () => mockStorage.write(key: 'terms_version', value: 'v1.0'),
       ).called(1);
       verify(() => mockStorage.read(key: 'terms_version')).called(1);
+
+      when(
+        () => mockStorage.delete(key: any(named: 'key')),
+      ).thenAnswer((_) async {});
+      when(
+        () => mockStorage.read(key: any(named: 'key')),
+      ).thenAnswer((_) async => '   ');
+
+      await service.saveTermsVersion('');
+      expect(await service.getTermsVersion(), isNull);
+      verify(() => mockStorage.delete(key: 'terms_version')).called(1);
     });
 
     test('Browser Stealth Info Operations', () async {

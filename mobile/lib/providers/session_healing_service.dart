@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ghostclass/config/app_config.dart';
 import 'package:ghostclass/logic/app_exception.dart';
 import 'package:ghostclass/logic/encrypted_value.dart';
+import 'package:ghostclass/logic/terms_utils.dart';
 import 'package:ghostclass/providers/auth_provider.dart';
 import 'package:ghostclass/providers/profile_hydration_service.dart';
 import 'package:ghostclass/providers/security_provider.dart';
@@ -155,14 +156,34 @@ class SessionHealingService extends Notifier<void> {
             );
           }
 
+          final hasSyncedTerms = hasTermsVersionKey(syncData);
+          final syncedTermsVersion = extractTermsVersion(syncData);
+          if (hasSyncedTerms) {
+            try {
+              await ref
+                  .read(secureStorageProvider)
+                  .saveTermsVersion(syncedTermsVersion ?? '');
+            } on Object catch (e, st) {
+              AppLogger.e(
+                'AuthNotifier [HEAL-$healAttemptId]: Failed to persist synced terms version',
+                e,
+                st,
+              );
+            }
+          }
+
           final current = ref.read(authProvider).value;
           if (current != null) {
-            final syncedTermsVersion = syncData['terms_version'] as String?;
             final syncedEzygoId = syncData['id']?.toString();
             authNotifier.updateState(
               current.copyWith(
                 ezygoToken: EncryptedValue.fromPlaintext(syncedToken),
-                termsVersion: syncedTermsVersion,
+                termsVersion: hasSyncedTerms
+                    ? syncedTermsVersion
+                    : current.termsVersion,
+                clearTermsVersion: hasSyncedTerms && syncedTermsVersion == null,
+                deferTermsEnforcement:
+                    !hasSyncedTerms && current.deferTermsEnforcement,
                 ezygoId: syncedEzygoId,
               ),
             );
