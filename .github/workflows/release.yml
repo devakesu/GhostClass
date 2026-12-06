@@ -159,6 +159,8 @@ jobs:
           INPUT_WEB: ${{ github.event.inputs.build_web || 'false' }}
           INPUT_MOBILE: ${{ github.event.inputs.build_mobile || 'false' }}
           INPUT_BACKUP: ${{ github.event.inputs.build_backup || 'false' }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
+          AFTER_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
 
@@ -216,8 +218,12 @@ jobs:
               DEPLOY_INFRA=true
             fi
           else
-            # push to main
-            COMMIT_MSG=$(git log -1 --format=%B)
+            # push to main — inspect all commits in the push/merge range
+            if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              COMMIT_MSG=$(git log "${BEFORE_SHA}..${AFTER_SHA}" --format=%B)
+            else
+              COMMIT_MSG=$(git log -1 --format=%B)
+            fi
             if echo "$COMMIT_MSG" | grep -qiE '\[(skip release|manual-release)\]'; then
               echo "ℹ️ Release skipped due to [skip release] / [manual-release] marker."
             else
