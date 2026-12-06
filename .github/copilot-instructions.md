@@ -282,18 +282,17 @@ install command for the chosen package manager.
 
 ### Main workflows
 
-| Workflow          | Purpose                                                         |
-| ----------------- | --------------------------------------------------------------- |
-| `build-guard.yml` | Trivy FS scan + commit signature & Dependabot schema checks     |
-| `test.yml`        | Path-gated Web unit coverage + Playwright E2E                   |
-| `mobile-test.yml` | Path-gated Flutter format, analyze & unit coverage              |
-| `codeql.yml`      | Path-gated CodeQL analysis (JS/TS, GitHub Actions, Android)     |
-| `release.yml`     | Decoupled component builds, Cosign/SLSA signing & GitHub Releases |
-| `deploy.yml`      | Supabase migrations, CF/AWS proxies & Coolify digest deployment |
-| `scorecard.yml`   | OpenSSF Scorecard checks                                        |
+| Workflow          | Purpose                                                                                      |
+| ----------------- | -------------------------------------------------------------------------------------------- |
+| `build-guard.yml` | Trivy FS scan + commit signature, PR component version guard (`check-pr-versions.js`), schema |
+| `test.yml`        | Path-gated Web unit coverage + Playwright E2E                                                |
+| `mobile-test.yml` | Path-gated Flutter format, analyze & unit coverage                                           |
+| `codeql.yml`      | Path-gated JS/TS & Android CodeQL on PRs/pushes + always-on `CodeQL Actions` for SAST=10     |
+| `release.yml`     | Decoupled component builds (`web-v*`, `mobile-v*`, `backup-v*`), Cosign/SLSA & Releases      |
+| `deploy.yml`      | Supabase migrations, CF/AWS proxies & Coolify digest deployment (`environment: production`)  |
+| `scorecard.yml`   | OpenSSF Scorecard checks                                                                     |
 
-Dependabot PRs do not have repository secrets; secret-dependent jobs must stay
-guarded.
+Dependabot PRs do not have repository secrets; secret-dependent jobs and PR version checks stay guarded.
 
 ---
 
@@ -312,8 +311,8 @@ guarded.
   `packageManager`).
 - Use `infisical login` then `infisical run -- npm run dev` to ensure runtime
   secrets are loaded locally.
-- Run `npm run format` before committing; run `npm run lint` to catch
-  style/typing issues.
+- Run `npx prettier --write <files>` (or let `.husky/pre-commit` run `lint-staged`) and `npm run lint` to catch style/typing issues.
+- `.husky/post-merge` & `.husky/post-checkout` (`scripts/prune-branches.js`) automatically prune local `[gone]` branches on `main`.
 
 ## PR checklist
 

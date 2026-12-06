@@ -95,13 +95,14 @@ npm run version:bump -- --component mobile --type patch
 ### Creating a PR
 
 1. Create a short-lived branch from `main` (`feat/*`, `fix/*`, `chore/*`, `hotfix/*`)
-2. Push your branch to GitHub (`.husky/pre-push` creates a signed bump commit if needed)
+2. Push your branch to GitHub (`git push` auto-sets upstream, pushes to GitHub & GitLab, and `.husky/pre-push` creates a signed component bump commit if needed)
 3. Open a Pull Request against `main`
 4. Fill in the PR template:
    - Description of changes
    - Related issue numbers
    - Testing notes
-5. Request review from maintainers
+5. If `main` advances with another PR for the same component, run `git pull origin main` locally (keeping `main`'s bumped version) and `git push` so `.husky/pre-push` bumps to the next version before merging.
+6. Request review from maintainers
 
 ### PR Checklist
 
@@ -109,14 +110,14 @@ npm run version:bump -- --component mobile --type patch
 - [ ] Linter passes (`npm run lint` / `flutter analyze`)
 - [ ] Commits are GPG/SSH signed (`git commit -S`)
 - [ ] Documentation updated (if needed)
-- [ ] Commit messages follow conventions
+- [ ] Commit messages follow Conventional Commits (see below)
 
 ### Review & Merge
 
-1. Automated checks run on your PR (`Build Guard`, path-gated `Tests`, `Mobile Tests`, `CodeQL`)
+1. Automated checks run on your PR (`Build Guard` including `check-pr-versions.js`, path-gated `Tests` / `Mobile Tests` / `CodeQL`)
 2. Maintainers review your code
 3. Address feedback or requested changes
-4. Once approved, maintainer merges (`Create a merge commit` to preserve signed commits)
+4. Once approved, maintainer merges (`Create a merge commit` to preserve signed commits); GitHub auto-deletes the remote branch and `.husky/post-merge` / `.husky/post-checkout` cleans up your local branch on next `git checkout main` / `git pull`
 5. `release.yml` builds & releases only changed components on `main` (or when a signed `web-v*` / `mobile-v*` / `backup-v*` tag is pushed)
 
 ## Code Quality & Testing
@@ -192,34 +193,30 @@ docker buildx build \
 
 ## Commit Messages
 
-Follow conventional commit format:
+Follow Conventional Commits format. `.husky/pre-push` infers each changed component's version bump directly from commit prefixes/footers (see [VERSIONING.md](VERSIONING.md)):
 
 ```text
 <type>(<scope>): <subject>
 ```
 
-### Types
+### Types & Bump Mapping
 
-- `feat`: New feature
-- `fix`: Bug fix
-- `docs`: Documentation only
-- `style`: Code style (formatting, no logic change)
-- `refactor`: Code restructuring
-- `test`: Adding/updating tests
-- `chore`: Maintenance (deps, version bumps)
-- `perf`: Performance improvement
-- `ci`: CI/CD changes
+- `feat`: New feature → **Minor** bump (`4.7.4` → `4.8.0`)
+- `fix`: Bug fix → **Patch** bump (`4.7.4` → `4.7.5`)
+- `perf` / `refactor` / `chore` / `style` / `test` / `docs` / `ci`: → **Patch** bump (only when component files changed; `.github/`, `docs/`, `scripts/` alone do not bump)
+- `type!:` or `BREAKING CHANGE:` footer → **Major** bump (`4.7.4` → `5.0.0`)
+- `[skip release]` or `[manual-release]` in commit/PR → Skips auto-release on merge to `main` (for batching PRs into a manual signed tag)
 
 ### Examples
 
 ```bash
-feat(auth): add JWT authentication support
-fix(api): handle null response in user endpoint
-docs: update contributing guide
-chore: bump version to v1.7.0
+feat(auth): add passkey login support           # minor bump (web)
+fix(mobile): handle null response on sync       # patch bump (mobile)
+feat(api)!: require signed attestation headers  # major bump (web)
+docs: update contributing guide                 # no version bump
 ```
 
-For multi-line commits:
+For multi-line breaking or skip-release commits:
 
 ```text
 feat(dashboard): add attendance calendar view
@@ -228,6 +225,12 @@ Implements a monthly calendar view showing attendance history.
 Includes color-coded present/absent indicators and hover tooltips.
 
 Closes #123
+```
+
+```text
+chore(mobile): prepare offline storage migration
+
+[skip release]
 ```
 
 ## Getting Help
