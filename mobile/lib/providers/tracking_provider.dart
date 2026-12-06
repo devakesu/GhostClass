@@ -145,11 +145,18 @@ class TrackingNotifier extends AsyncNotifier<TrackingState> {
               })
               .catchError((Object e, StackTrace st) {
                 if (ref.mounted) {
-                  AppLogger.e(
-                    'TrackingNotifier: Background revalidation failed',
-                    e,
-                    st,
-                  );
+                  if (isEzygoOutageOrCancellation(e) ||
+                      isUnauthorizedError(e)) {
+                    AppLogger.w(
+                      'TrackingNotifier: Background revalidation skipped ($e)',
+                    );
+                  } else {
+                    AppLogger.e(
+                      'TrackingNotifier: Background revalidation failed',
+                      e,
+                      st,
+                    );
+                  }
                 }
               }),
           'TrackingNotifier: background revalidate',
@@ -179,8 +186,12 @@ class TrackingNotifier extends AsyncNotifier<TrackingState> {
     final api = ref.read(apiServiceProvider);
     final storage = ref.read(secureStorageProvider);
     final auth = ref.read(authProvider).value;
+    final supabaseSession = ref
+        .read(supabaseClientProvider)
+        .auth
+        .currentSession;
 
-    if (auth == null) {
+    if (auth == null || supabaseSession == null) {
       return TrackingState(
         groupedByCourse: {},
         totalCount: 0,

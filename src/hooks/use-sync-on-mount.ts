@@ -92,8 +92,20 @@ function handleSyncError(
 ) {
   const errName =
     error instanceof Error ? error.name : (error as { name?: string })?.name;
+  const errMsg =
+    error instanceof Error
+      ? error.message
+      : (error as { message?: string })?.message;
   if (errName === "CanceledError" || errName === "AbortError") {
     logger.dev(`[${sentryLocation}] Sync request aborted`);
+    return;
+  }
+  if (
+    errName === "ActiveServiceOutageError" ||
+    errMsg === "Active service outage"
+  ) {
+    logger.dev(`[${sentryLocation}] Sync skipped (active_service_outage)`);
+    setIsSyncing(false);
     return;
   }
   if (isAxiosError(error)) {

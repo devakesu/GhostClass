@@ -13,6 +13,75 @@ function safeGet(obj: unknown, prop: string): unknown {
   return obj && typeof obj === "object" ? Reflect.get(obj, prop) : undefined;
 }
 
+/**
+ * Thrown when EzyGo rejects profile sync because the stored EzyGo access token
+ * has expired (HTTP 401). Expected user auth state, not an application defect.
+ */
+export class EzyGoSyncAuthError extends Error {
+  constructor(message = "EzyGo token expired (401)") {
+    super(message);
+    this.name = "EzyGoSyncAuthError";
+  }
+}
+
+/**
+ * Thrown when EzyGo upstream returns a non-OK status (e.g. 5xx, 429, or missing response).
+ */
+export class EzyGoSyncUpstreamError extends Error {
+  constructor(
+    message: string,
+    public readonly status?: number,
+  ) {
+    super(message);
+    this.name = "EzyGoSyncUpstreamError";
+  }
+}
+
+const TRANSIENT_UPSTREAM_CODES = new Set([
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "ETIMEDOUT",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+]);
+
+function isTransientUpstreamNetworkError(err: unknown): boolean {
+  const queue: unknown[] = [err];
+  const visited = new Set<unknown>();
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || typeof current !== "object" || visited.has(current)) {
+      continue;
+    }
+    visited.add(current);
+    const obj = current as {
+      name?: unknown;
+      code?: unknown;
+      message?: unknown;
+      cause?: unknown;
+    };
+    const name = typeof obj.name === "string" ? obj.name : "";
+    const code = typeof obj.code === "string" ? obj.code : "";
+    const msg = typeof obj.message === "string" ? obj.message : "";
+    if (
+      name === "ConnectTimeoutError" ||
+      name === "AbortError" ||
+      TRANSIENT_UPSTREAM_CODES.has(code) ||
+      msg.includes("Connect Timeout Error") ||
+      msg.includes("fetch failed")
+    ) {
+      return true;
+    }
+    if (obj.cause) {
+      queue.push(obj.cause);
+    }
+  }
+  return false;
+}
+
 interface EzygoProfileResponse {
   user_id?: string | number;
   username?: string | null;
@@ -852,7 +921,13 @@ async function parseProfileResponse(
   ezygoId: string,
 ): Promise<{ ezygoData: EzygoProfileResponse; resolvedEzygoId: string }> {
   if (!ezygoRes || !ezygoRes.ok) {
-    throw new Error(`EzyGo Profile failed: ${ezygoRes?.status}`);
+    if (ezygoRes?.status === 401) {
+      throw new EzyGoSyncAuthError();
+    }
+    throw new EzyGoSyncUpstreamError(
+      `EzyGo Profile failed: ${ezygoRes?.status}`,
+      ezygoRes?.status,
+    );
   }
 
   const json = await safeResponseJson<
@@ -1071,11 +1146,23 @@ export async function performProfileSync(
       updated: true,
     };
   } catch (err) {
-    logger.error(`Sync error for ${redact("id", authId)}:`, err);
-    Sentry.captureException(err, {
-      tags: { type: "sync_failed", component: "sync_service" },
-      extra: { ezygoId: redact("id", ezygoId), authId: redact("id", authId) },
-    });
+    const isExpectedAuthExpiry = err instanceof EzyGoSyncAuthError;
+    const isTransientUpstream =
+      err instanceof EzyGoSyncUpstreamError ||
+      isTransientUpstreamNetworkError(err);
+
+    if (isExpectedAuthExpiry || isTransientUpstream) {
+      logger.warn(
+        `Sync skipped/failed (${isExpectedAuthExpiry ? "auth_expired" : "transient_upstream"}) for ${redact("id", authId)}:`,
+        err,
+      );
+    } else {
+      logger.error(`Sync error for ${redact("id", authId)}:`, err);
+      Sentry.captureException(err, {
+        tags: { type: "sync_failed", component: "sync_service" },
+        extra: { ezygoId: redact("id", ezygoId), authId: redact("id", authId) },
+      });
+    }
     throw err;
   }
 }

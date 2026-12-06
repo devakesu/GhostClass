@@ -1,10 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as Sentry from "@sentry/nextjs";
 import {
+  captureSupabaseException,
   DB_CONSTRAINTS,
   getDutyLeaveErrorMessage,
   getHumanReadableError,
   isDutyLeaveConstraintError,
+  isSupabaseAbortError,
+  toNormalizedPostgrestError,
 } from "../error-handling";
+
+vi.mock("@sentry/nextjs", () => ({
+  captureException: vi.fn(),
+}));
 
 describe("error-handling.ts", () => {
   describe("getHumanReadableError", () => {
@@ -197,6 +205,45 @@ describe("error-handling.ts", () => {
         message: "some other message",
       };
       expect(isDutyLeaveConstraintError(error)).toBe(false);
+    });
+  });
+
+  describe("Supabase Sentry helpers", () => {
+    it("identifies AbortError payloads cleanly", () => {
+      expect(
+        isSupabaseAbortError({ name: "AbortError", message: "aborted" }),
+      ).toBe(true);
+      expect(
+        isSupabaseAbortError({ message: "AbortError: Fetch is aborted" }),
+      ).toBe(true);
+      expect(
+        isSupabaseAbortError({ code: "42501", message: "RLS violation" }),
+      ).toBe(false);
+    });
+
+    it("normalizes plain PostgREST objects into Error instances with Sentry fields", () => {
+      const normalized = toNormalizedPostgrestError({
+        code: "42501",
+        message: "permission denied",
+        details: "row-level",
+        hint: "sign in",
+      });
+      expect(normalized).toBeInstanceOf(Error);
+      expect(normalized.name).toBe("PostgrestError");
+      expect(normalized.message).toBe("permission denied");
+      expect((normalized as unknown as { code?: string }).code).toBe("42501");
+    });
+
+    it("skips Sentry capture on AbortError but captures real errors", () => {
+      vi.mocked(Sentry.captureException).mockClear();
+      captureSupabaseException({ message: "AbortError: Fetch is aborted" });
+      expect(Sentry.captureException).not.toHaveBeenCalled();
+
+      captureSupabaseException({ code: "42501", message: "denied" });
+      expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+      expect(
+        vi.mocked(Sentry.captureException).mock.calls[0]?.[0],
+      ).toBeInstanceOf(Error);
     });
   });
 });

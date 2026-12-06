@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -328,9 +329,10 @@ class AuthNotifier extends AsyncNotifier<AuthenticatedUser?>
 
       if (bridgeResponse.statusCode != 200 &&
           bridgeResponse.statusCode != 201) {
-        final data = bridgeResponse.data as Map<String, dynamic>?;
+        final rawData = bridgeResponse.data;
+        final data = _tryDecodeMap(rawData);
         final isTransientSecurity = isTransientSecurityPayload(data);
-        final errorMsg = formatApiError(data, 'Secure Session');
+        final errorMsg = formatApiError(data ?? rawData, 'Secure Session');
         throw AppException(
           message: isTransientSecurity
               ? 'Device verification is temporarily unavailable. Please retry in a few moments.'
@@ -345,7 +347,14 @@ class AuthNotifier extends AsyncNotifier<AuthenticatedUser?>
         );
       }
 
-      final bridgeData = bridgeResponse.data as Map<String, dynamic>;
+      final bridgeData = _tryDecodeMap(bridgeResponse.data);
+      if (bridgeData == null) {
+        throw const AppException(
+          message:
+              'Received an unexpected response from the authentication server. Please try again.',
+          type: AppExceptionType.server,
+        );
+      }
 
       if (kDebugMode) {
         AppLogger.d(
@@ -353,8 +362,10 @@ class AuthNotifier extends AsyncNotifier<AuthenticatedUser?>
         );
       }
 
-      final sessionData =
-          (bridgeData['session'] ?? bridgeData) as Map<String, dynamic>?;
+      final rawSession = bridgeData['session'] ?? bridgeData;
+      final sessionData = rawSession is Map
+          ? rawSession.cast<String, dynamic>()
+          : null;
       final refreshToken = sessionData?['refresh_token'] as String?;
       if (refreshToken == null) {
         throw const AppException(
@@ -702,6 +713,23 @@ class AuthNotifier extends AsyncNotifier<AuthenticatedUser?>
         );
       }
     }
+  }
+
+  static Map<String, dynamic>? _tryDecodeMap(dynamic data) {
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) return data.cast<String, dynamic>();
+    if (data is String) {
+      final trimmed = data.trim();
+      if (trimmed.isEmpty) return null;
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) return decoded.cast<String, dynamic>();
+      } on FormatException {
+        return null;
+      }
+    }
+    return null;
   }
 
   // ─── Delegation Facades ────────────────────────────────────────────────────

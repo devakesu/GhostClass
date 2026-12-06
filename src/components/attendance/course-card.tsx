@@ -99,6 +99,8 @@ interface CourseCardProps {
   hasCustomInstructor?: boolean;
   onEditInstructor?: () => void;
   supabaseUserId?: string;
+  semester?: "even" | "odd" | null;
+  academicYear?: string | null;
 }
 
 interface BunkPanelProps {
@@ -932,6 +934,8 @@ function useCourseCardStats(
   initialCourseDetails: CourseCardProps["initialCourseDetails"],
   isBatchLoading: boolean = false,
   supabaseUserId?: string,
+  semester?: CourseCardProps["semester"],
+  academicYear?: CourseCardProps["academicYear"],
 ) {
   const courseCodeNormalized = normalizeCourseCode(
     course.code || String(course.id),
@@ -985,9 +989,15 @@ function useCourseCardStats(
     [course.id, course.name, course.code, normalize],
   );
 
-  const { data: userSettings } = useFetchUserSettings();
-  const semesterData = userSettings?.semester;
-  const academicYearData = userSettings?.academicYear;
+  const hasProvidedSettings =
+    semester !== undefined && academicYear !== undefined;
+  const { data: userSettings } = useFetchUserSettings({
+    enabled: !hasProvidedSettings,
+  });
+  const semesterData = hasProvidedSettings ? semester : userSettings?.semester;
+  const academicYearData = hasProvidedSettings
+    ? academicYear
+    : userSettings?.academicYear;
 
   const { data: attendanceData } = useAttendanceReport(
     semesterData ?? undefined,
@@ -1082,6 +1092,8 @@ export function CourseCard({
   hasCustomInstructor,
   onEditInstructor,
   supabaseUserId,
+  semester,
+  academicYear,
 }: CourseCardProps) {
   const {
     stats,
@@ -1097,12 +1109,20 @@ export function CourseCard({
     initialCourseDetails,
     isBatchLoading,
     supabaseUserId,
+    semester,
+    academicYear,
   );
 
   // Disabled courses management
-  const { data: userSettings } = useFetchUserSettings();
-  const semesterData = userSettings?.semester;
-  const academicYearData = userSettings?.academicYear;
+  const hasProvidedSettings =
+    semester !== undefined && academicYear !== undefined;
+  const { data: userSettings } = useFetchUserSettings({
+    enabled: !hasProvidedSettings,
+  });
+  const semesterData = hasProvidedSettings ? semester : userSettings?.semester;
+  const academicYearData = hasProvidedSettings
+    ? academicYear
+    : userSettings?.academicYear;
 
   const {
     isDisabled: isCourseDisabled,

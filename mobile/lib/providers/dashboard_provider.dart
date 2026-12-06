@@ -828,42 +828,52 @@ class DashboardNotifier extends AsyncNotifier<DashboardData> {
     StackTrace? refreshStackTrace;
 
     if (user != null) {
+      final authNotifier = ref.read(authProvider.notifier);
+      final supabaseClient = ref.read(supabaseClientProvider);
+      final apiService = ref.read(apiServiceProvider);
+      final hydrationNotifier = ref.read(
+        profileHydrationServiceProvider.notifier,
+      );
+      final trackingNotifier = ref.read(trackingProvider.notifier);
       try {
         await runUnifiedPullToRefresh(
-          invalidateNotifications: () => ref.invalidate(notificationsProvider),
+          invalidateNotifications: () {
+            if (!ref.mounted) return;
+            ref.invalidate(notificationsProvider);
+          },
           logLabel: 'DashboardNotifier',
-          refreshProfile: () =>
-              ref.read(authProvider.notifier).refreshProfile(force: true),
+          refreshProfile: () => authNotifier.refreshProfile(force: true),
           syncCron: () async {
-            final supabaseToken = ref
-                .read(supabaseClientProvider)
-                .auth
-                .currentSession
-                ?.accessToken;
+            final supabaseToken =
+                supabaseClient.auth.currentSession?.accessToken;
             if (supabaseToken == null) return null;
-            return await ref
-                .read(apiServiceProvider)
-                .runCronSync(supabaseToken, force: true);
+            return await apiService.runCronSync(supabaseToken, force: true);
           },
           onSyncResult: (result) {
             if (result is CronSyncResult && result.hasChanges) {
-              ref
-                  .read(profileHydrationServiceProvider.notifier)
-                  .handleCronSyncResult(result);
+              hydrationNotifier.handleCronSyncResult(result);
             }
           },
-          refreshData: () => ref.read(trackingProvider.notifier).refresh(),
+          refreshData: trackingNotifier.refresh,
         );
+        if (!ref.mounted) return;
         _pendingTrackedAttendance = ref
             .read(trackingProvider)
             .value
             ?.officialReport;
       } on Object catch (e, st) {
-        AppLogger.e('DashboardNotifier: refresh coordinator failed', e, st);
+        if (!ref.mounted) return;
+        if (isEzygoOutageOrCancellation(e) || isUnauthorizedError(e)) {
+          AppLogger.w('DashboardNotifier: refresh coordinator skipped ($e)');
+        } else {
+          AppLogger.e('DashboardNotifier: refresh coordinator failed', e, st);
+        }
         refreshError = e;
         refreshStackTrace = st;
       }
     }
+
+    if (!ref.mounted) return;
 
     // 4. Force a rebuild of the dashboard with fresh data
     // We clear local caches to ensure we don't return stale combined data

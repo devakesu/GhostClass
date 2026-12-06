@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { performProfileSync } from "../sync";
+import { EzyGoSyncAuthError, performProfileSync } from "../sync";
+import * as Sentry from "@sentry/nextjs";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { egressFetch, redact } from "@/lib/utils.server";
 import { calculateCurrentAcademicInfo } from "@/lib/logic/academic";
@@ -967,5 +968,33 @@ describe("performProfileSync", () => {
         c[0] === "user/setting/default_semester" && c[1]?.method === "POST",
     );
     expect(postCall).toBeUndefined();
+  });
+
+  it("throws EzyGoSyncAuthError on 401 without reporting to Sentry", async () => {
+    vi.mocked(egressFetch).mockResolvedValue(
+      new Response(JSON.stringify({ message: "Token Expired" }), {
+        status: 401,
+      }),
+    );
+
+    await expect(
+      performProfileSync(mockToken, mockEzygoId, mockAuthId),
+    ).rejects.toThrow(EzyGoSyncAuthError);
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it("skips Sentry capture on transient upstream ConnectTimeoutError", async () => {
+    const timeoutErr = Object.assign(new Error("Connect Timeout Error"), {
+      name: "ConnectTimeoutError",
+      code: "UND_ERR_CONNECT_TIMEOUT",
+    });
+    vi.mocked(egressFetch).mockRejectedValue(
+      new Error("fetch failed", { cause: timeoutErr }),
+    );
+
+    await expect(
+      performProfileSync(mockToken, mockEzygoId, mockAuthId),
+    ).rejects.toThrow("fetch failed");
+    expect(Sentry.captureException).not.toHaveBeenCalled();
   });
 });

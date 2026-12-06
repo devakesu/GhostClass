@@ -7,6 +7,7 @@ import 'package:ghostclass/providers/profile_hydration_service.dart';
 import 'package:ghostclass/services/api_service.dart';
 import 'package:ghostclass/services/logger.dart';
 import 'package:ghostclass/services/refresh_coordinator.dart';
+import 'package:ghostclass/theme/material_shades.dart';
 import 'package:ghostclass/widgets/loading_overlay.dart';
 import 'package:ghostclass/widgets/service_refresh_indicator.dart';
 import 'package:ghostclass/widgets/service_toast.dart';
@@ -185,10 +186,15 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen>
                   final authNotifier = ref.read(authProvider.notifier);
                   final supabaseClient = ref.read(supabaseClientProvider);
                   final apiService = ref.read(apiServiceProvider);
+                  final hydrationNotifier = ref.read(
+                    profileHydrationServiceProvider.notifier,
+                  );
                   try {
                     await runUnifiedPullToRefresh(
-                      invalidateNotifications: () =>
-                          ref.invalidate(notificationsProvider),
+                      invalidateNotifications: () {
+                        if (!mounted) return;
+                        ref.invalidate(notificationsProvider);
+                      },
                       logLabel: 'NotificationsScreen',
                       refreshProfile: () =>
                           authNotifier.refreshProfile(force: true),
@@ -203,12 +209,11 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen>
                       },
                       onSyncResult: (result) {
                         if (result is CronSyncResult && result.hasChanges) {
-                          ref
-                              .read(profileHydrationServiceProvider.notifier)
-                              .handleCronSyncResult(result);
+                          hydrationNotifier.handleCronSyncResult(result);
                         }
                       },
                       refreshData: () async {
+                        if (!mounted) return;
                         await ref.read(notificationsProvider.future);
                       },
                     );
@@ -433,7 +438,7 @@ class _PermissionBanner extends StatelessWidget {
                       style: GoogleFonts.manrope(
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
-                        color: Colors.amber.shade700,
+                        color: MaterialShades.amber700,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -442,7 +447,7 @@ class _PermissionBanner extends StatelessWidget {
                       style: GoogleFonts.manrope(
                         fontSize: 11,
                         fontWeight: FontWeight.w500,
-                        color: Colors.amber.shade600,
+                        color: MaterialShades.amber600,
                       ),
                     ),
                   ],

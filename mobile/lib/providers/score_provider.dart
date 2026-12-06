@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ghostclass/logic/app_exception.dart';
 import 'package:ghostclass/logic/attendance_utils.dart';
 import 'package:ghostclass/logic/error_utils.dart';
 import 'package:ghostclass/models/score.dart';
@@ -102,11 +103,17 @@ class ScoreNotifier extends AsyncNotifier<ScoreState> {
             })
             .catchError((Object e, StackTrace st) {
               if (ref.mounted) {
-                AppLogger.e(
-                  'ScoreNotifier: Background revalidate failed',
-                  e,
-                  st,
-                );
+                if (isEzygoOutageOrCancellation(e) || isUnauthorizedError(e)) {
+                  AppLogger.w(
+                    'ScoreNotifier: Background revalidate skipped ($e)',
+                  );
+                } else {
+                  AppLogger.e(
+                    'ScoreNotifier: Background revalidate failed',
+                    e,
+                    st,
+                  );
+                }
               }
             }),
         'ScoreNotifier: background revalidate',
@@ -248,6 +255,13 @@ class ScoreNotifier extends AsyncNotifier<ScoreState> {
     try {
       final examsRes = await api.fetchExams(storage);
 
+      if (examsRes.statusCode == 401) {
+        throw const AppException(
+          message: 'Session expired. Please log in again.',
+          type: AppExceptionType.unauthorized,
+          statusCode: 401,
+        );
+      }
       if (examsRes.statusCode != 200 || examsRes.data is! List) {
         throw Exception(formatApiError(examsRes.data, 'Scores.Exams'));
       }
@@ -352,6 +366,8 @@ class ScoreNotifier extends AsyncNotifier<ScoreState> {
         scoredCount: scored,
         pendingCount: pending,
       );
+    } on AppException {
+      rethrow;
     } on Object catch (e) {
       throw Exception('Failed to load internal marks: $e');
     }
@@ -497,6 +513,13 @@ class ScoreNotifier extends AsyncNotifier<ScoreState> {
           api.fetchExamAnswers(exam.id, storage),
         ]);
 
+        if (results[0].statusCode == 401 || results[1].statusCode == 401) {
+          throw const AppException(
+            message: 'Session expired. Please log in again.',
+            type: AppExceptionType.unauthorized,
+            statusCode: 401,
+          );
+        }
         if (results[0].statusCode == 200 && results[0].data is List) {
           qsData = results[0].data;
           storage.saveCachedData(cacheKeyQs, qsData).ignore();
@@ -505,12 +528,23 @@ class ScoreNotifier extends AsyncNotifier<ScoreState> {
           ansData = results[1].data;
           storage.saveCachedData(cacheKeyAns, ansData).ignore();
         }
-      } on Object catch (e, st) {
-        AppLogger.e(
-          'ScoreNotifier: Network fetch for exam ${exam.id} failed',
-          e,
-          st,
+      } on AppException catch (e) {
+        if (e.type == AppExceptionType.unauthorized) rethrow;
+        AppLogger.w(
+          'ScoreNotifier: Network fetch for exam ${exam.id} failed: $e',
         );
+      } on Object catch (e, st) {
+        if (isEzygoOutageOrCancellation(e) || isUnauthorizedError(e)) {
+          AppLogger.w(
+            'ScoreNotifier: Network fetch for exam ${exam.id} skipped: $e',
+          );
+        } else {
+          AppLogger.e(
+            'ScoreNotifier: Network fetch for exam ${exam.id} failed',
+            e,
+            st,
+          );
+        }
       }
 
       // If network fetch failed or returned invalid data, fall back to cached data

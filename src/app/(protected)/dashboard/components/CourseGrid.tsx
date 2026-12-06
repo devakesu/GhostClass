@@ -32,6 +32,8 @@ interface CourseGridProps {
   }>;
   allCourseSummaries: Record<string, unknown> | null;
   profile: { auth_id?: string | null } | null;
+  semester?: "even" | "odd" | null;
+  academicYear?: string | null;
   onEditInstructor: (
     course: DashboardCourse,
     instructorName: string,
@@ -48,6 +50,8 @@ export function CourseGrid({
   customInstructors,
   allCourseSummaries,
   profile,
+  semester,
+  academicYear,
   onEditInstructor,
   onAddCourse,
 }: CourseGridProps) {
@@ -107,6 +111,8 @@ export function CourseGrid({
                   instructorName={instructorName}
                   hasCustomInstructor={hasCustomName}
                   supabaseUserId={profile?.auth_id ?? undefined}
+                  semester={semester}
+                  academicYear={academicYear}
                   onEditInstructor={() =>
                     onEditInstructor(
                       course,

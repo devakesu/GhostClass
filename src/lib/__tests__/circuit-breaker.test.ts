@@ -183,6 +183,24 @@ describe("CircuitBreaker", () => {
     expect(error.body).toBe("Error Body");
   });
 
+  it("does not trip circuit breaker on UpstreamServerError 429 rate limit", async () => {
+    const fn429 = vi
+      .fn()
+      .mockRejectedValue(
+        new UpstreamServerError("Err: 429", 429, "Too Many Requests", ""),
+      );
+
+    for (let i = 0; i < 4; i++) {
+      await expect(ezygoCircuitBreaker.execute(fn429)).rejects.toThrow(
+        UpstreamServerError,
+      );
+    }
+
+    const status = await ezygoCircuitBreaker.getStatus();
+    expect(status.state).toBe("CLOSED");
+    expect(status.failures).toBe(0);
+  });
+
   it("resets failures on success in CLOSED state", async () => {
     const fnFail = vi.fn().mockRejectedValue(new Error("fail"));
     await expect(ezygoCircuitBreaker.execute(fnFail)).rejects.toThrow();

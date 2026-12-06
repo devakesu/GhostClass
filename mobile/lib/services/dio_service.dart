@@ -5,6 +5,7 @@ import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ghostclass/config/app_config.dart';
 import 'package:ghostclass/logic/error_utils.dart';
+import 'package:ghostclass/logic/firebase_initializer.dart';
 import 'package:ghostclass/services/logger.dart';
 import 'package:ghostclass/services/stealth_headers_service.dart';
 import 'package:sentry_dio/sentry_dio.dart';
@@ -50,12 +51,35 @@ class DioService {
           return handler.next(options);
         },
         onResponse: (response, handler) {
+          try {
+            if (response.statusCode == 401 &&
+                isExplicitTokenExpiredResponse(
+                  response.statusCode,
+                  response.data,
+                )) {
+              _handle401(
+                response.requestOptions,
+                isExplicitEzygo: response.requestOptions.path.contains(
+                  'ezygo.app',
+                ),
+              );
+            }
+          } on Object catch (e) {
+            AppLogger.w('DioService: onResponse 401 check failed', e);
+          }
           return handler.next(response);
         },
         onError: (err, handler) {
           try {
-            if (err.response?.statusCode == 401) {
-              _handle401(err.requestOptions);
+            if (err.response?.statusCode == 401 &&
+                isExplicitTokenExpiredResponse(
+                  err.response?.statusCode,
+                  err.response?.data,
+                )) {
+              _handle401(
+                err.requestOptions,
+                isExplicitEzygo: err.requestOptions.path.contains('ezygo.app'),
+              );
             }
 
             // If App Check produced a local error or 403 security response,
@@ -98,6 +122,19 @@ class DioService {
 
   bool suppress401 = false;
   DateTime? _last401Broadcast;
+  bool _last401WasExplicitEzygoExpiry = false;
+  DateTime? _last401ExplicitAt;
+
+  /// Consumes whether the most recent explicit 401 originated from EzyGo.
+  bool consumeExplicitEzygo401() {
+    final at = _last401ExplicitAt;
+    final active =
+        _last401WasExplicitEzygoExpiry &&
+        at != null &&
+        DateTime.now().difference(at).inSeconds < 30;
+    _last401WasExplicitEzygoExpiry = false;
+    return active;
+  }
 
   // Futures to deduplicate parallel token requests
   Future<String?>? _tokenFetchInFlight;
@@ -106,8 +143,13 @@ class DioService {
   static int _limitedTokenRequestCount = 0;
   static const int _maxAppCheckAttempts = 3;
 
-  void _handle401(RequestOptions options) {
+  void _handle401(RequestOptions options, {bool isExplicitEzygo = false}) {
     if (suppress401) return;
+
+    if (isExplicitEzygo) {
+      _last401WasExplicitEzygoExpiry = true;
+      _last401ExplicitAt = DateTime.now();
+    }
 
     final now = DateTime.now();
     if (_last401Broadcast != null &&
@@ -116,7 +158,9 @@ class DioService {
     }
 
     _last401Broadcast = now;
-    AppLogger.d('DioService: Emitting 401 via onUnauthorized stream');
+    AppLogger.d(
+      'DioService: Emitting 401 via onUnauthorized stream (ezygo: $isExplicitEzygo)',
+    );
     _unauthorizedController.add(null);
   }
 
@@ -135,6 +179,17 @@ class DioService {
   }
 
   Future<String?> _fetchAppCheckTokenWithRetry({required bool limited}) async {
+    final initFuture = FirebaseInitializer.initFuture;
+    if (initFuture != null) {
+      try {
+        await initFuture.timeout(AppConfig.defaultTimeout);
+      } on Object catch (e) {
+        AppLogger.w(
+          'DioService: Firebase initialization wait failed before App Check: $e',
+        );
+      }
+    }
+
     Object? lastError;
 
     for (var attempt = 1; attempt <= _maxAppCheckAttempts; attempt++) {
@@ -147,11 +202,17 @@ class DioService {
       } on Object catch (e, st) {
         lastError = e;
         final isTransient = _isTransientAppCheckFailure(e);
-        AppLogger.e(
-          'DioService: App Check token fetch failed (limited: $limited, attempt: $attempt/$_maxAppCheckAttempts, transient: $isTransient)',
-          e,
-          st,
-        );
+        if (isTransient) {
+          AppLogger.w(
+            'DioService: Transient App Check failure (limited: $limited, attempt: $attempt/$_maxAppCheckAttempts): $e',
+          );
+        } else {
+          AppLogger.e(
+            'DioService: App Check token fetch failed (limited: $limited, attempt: $attempt/$_maxAppCheckAttempts, transient: $isTransient)',
+            e,
+            st,
+          );
+        }
 
         if (!isTransient || attempt >= _maxAppCheckAttempts) {
           rethrow;

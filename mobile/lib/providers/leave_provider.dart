@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ghostclass/logic/attendance_utils.dart';
+import 'package:ghostclass/logic/error_utils.dart';
 import 'package:ghostclass/models/leave.dart';
 import 'package:ghostclass/providers/academic_provider.dart';
 import 'package:ghostclass/providers/auth_provider.dart';
@@ -78,11 +79,18 @@ class LeaveNotifier extends AsyncNotifier<LeaveState> {
               })
               .catchError((Object e, StackTrace st) {
                 if (ref.mounted) {
-                  AppLogger.e(
-                    'LeaveNotifier: Background revalidation failed',
-                    e,
-                    st,
-                  );
+                  if (isEzygoOutageOrCancellation(e) ||
+                      isUnauthorizedError(e)) {
+                    AppLogger.w(
+                      'LeaveNotifier: Background revalidation skipped ($e)',
+                    );
+                  } else {
+                    AppLogger.e(
+                      'LeaveNotifier: Background revalidation failed',
+                      e,
+                      st,
+                    );
+                  }
                 }
               }),
           'LeaveNotifier: background revalidate',

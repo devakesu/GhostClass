@@ -33,6 +33,17 @@ interface RetryableRequestConfig extends InternalAxiosRequestConfig {
   _authRetried?: boolean;
 }
 
+/**
+ * Thrown when client-side outage protection blocks an outgoing request during
+ * an active upstream service outage window.
+ */
+export class ActiveServiceOutageError extends Error {
+  constructor(message = "Active service outage") {
+    super(message);
+    this.name = "ActiveServiceOutageError";
+  }
+}
+
 let csrfRefreshPromise: Promise<string | null> | null = null;
 
 function refreshCsrfToken(): Promise<string | null> {
@@ -289,7 +300,7 @@ axiosInstance.interceptors.request.use(
       if (outageTimestamp && Date.now() - outageTimestamp > 30000) {
         resetOutageDetection();
       } else {
-        return Promise.reject(new Error("Active service outage"));
+        return Promise.reject(new ActiveServiceOutageError());
       }
     }
     if (typeof window === "undefined") return config;

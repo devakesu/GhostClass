@@ -73,9 +73,11 @@ export function useDefaultInstitute() {
   });
 }
 
+const autoSwitchedInstitutionIds = new Set<number>();
+
 export function useDefaultInstitutionUser() {
+  const queryClient = useQueryClient();
   const { data: institutions } = useInstitutions();
-  const updateDefaultInstitutionUser = useUpdateDefaultInstitutionUser();
 
   return useQuery<number>({
     queryKey: ["defaultInstitutionUser"],
@@ -100,10 +102,23 @@ export function useDefaultInstitutionUser() {
           const studentInstitution = institutions.find(
             (inst) => inst?.institution_role?.name === "student",
           );
-          if (studentInstitution) {
-            await updateDefaultInstitutionUser.mutateAsync(
-              studentInstitution.id,
+          if (
+            studentInstitution &&
+            studentInstitution.id !== defaultInstitutionUser &&
+            !autoSwitchedInstitutionIds.has(studentInstitution.id)
+          ) {
+            autoSwitchedInstitutionIds.add(studentInstitution.id);
+            const updateRes = await axiosInstance.post(
+              "/user/setting/default_institutionUser",
+              {
+                default_institutionUser: studentInstitution.id,
+              },
             );
+            if (!updateRes) {
+              throw new Error("Failed to update default institution user");
+            }
+            queryClient.invalidateQueries({ queryKey: ["user"] });
+            resetWorkingSummaryEndpoint();
             return studentInstitution.id;
           }
         }

@@ -235,4 +235,111 @@ void main() {
       );
     });
   });
+
+  group('Error Utils - M4/M5/M6/M8 Helpers', () {
+    test('formatApiError treats Token Expired as session expiry', () {
+      expect(
+        formatApiError({'message': 'Token Expired'}, 'Scores.Exams'),
+        'Session expired. Please log in again.',
+      );
+    });
+
+    test(
+      'isExplicitTokenExpiredResponse distinguishes explicit 401 from HTML/5xx',
+      () {
+        expect(
+          isExplicitTokenExpiredResponse(401, {'message': 'Token Expired'}),
+          isTrue,
+        );
+        expect(isExplicitTokenExpiredResponse(401, null), isTrue);
+        expect(
+          isExplicitTokenExpiredResponse(
+            401,
+            '<html><body>Gateway</body></html>',
+          ),
+          isFalse,
+        );
+        expect(
+          isExplicitTokenExpiredResponse(503, {'message': 'Token Expired'}),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'isTransientAppCheckFailure matches DNS and SocketException errors',
+      () {
+        expect(
+          isTransientAppCheckFailure(
+            'Unable to resolve host "firebaseappcheck.googleapis.com"',
+          ),
+          isTrue,
+        );
+        expect(
+          isTransientAppCheckFailure('SocketException: Failed host lookup'),
+          isTrue,
+        );
+        expect(
+          isTransientAppCheckFailure('App integrity compromised'),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'isEzygoOutageOrCancellation identifies breaker locks and queue clear',
+      () {
+        expect(
+          isEzygoOutageOrCancellation(
+            DioException(
+              requestOptions: RequestOptions(path: '/test'),
+              type: DioExceptionType.cancel,
+            ),
+          ),
+          isTrue,
+        );
+        expect(
+          isEzygoOutageOrCancellation(
+            const AppException(
+              message: 'Ezygo fetch queue cleared.',
+              type: AppExceptionType.network,
+            ),
+          ),
+          isTrue,
+        );
+        expect(
+          isEzygoOutageOrCancellation(Exception('Random failure')),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'isValidationOrClientError detects 4xx AppException and DioException',
+      () {
+        expect(
+          isValidationOrClientError(
+            const AppException(
+              message: 'Invalid',
+              type: AppExceptionType.network,
+              statusCode: 422,
+            ),
+          ),
+          isTrue,
+        );
+        expect(
+          isValidationOrClientError(
+            DioException(
+              requestOptions: RequestOptions(path: '/test'),
+              response: Response(
+                requestOptions: RequestOptions(path: '/test'),
+                statusCode: 500,
+              ),
+            ),
+          ),
+          isFalse,
+        );
+      },
+    );
+  });
 }

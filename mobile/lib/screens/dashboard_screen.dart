@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ghostclass/config/app_config.dart';
 import 'package:ghostclass/logic/attendance_utils.dart';
+import 'package:ghostclass/logic/error_utils.dart';
 import 'package:ghostclass/providers/academic_provider.dart';
 import 'package:ghostclass/providers/auth_provider.dart';
 import 'package:ghostclass/providers/dashboard_provider.dart';
@@ -118,7 +121,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   .read(dashboardProvider.future)
                   .timeout(AppConfig.defaultTimeout);
             } on Object catch (e, st) {
-              AppLogger.e('DashboardScreen: Retry failed', e, st);
+              if (e is TimeoutException ||
+                  isEzygoOutageOrCancellation(e) ||
+                  isUnauthorizedError(e)) {
+                AppLogger.w('DashboardScreen: Retry failed ($e)');
+              } else {
+                AppLogger.e('DashboardScreen: Retry failed', e, st);
+              }
               rethrow;
             }
           },

@@ -9,6 +9,7 @@ import 'package:ghostclass/providers/auth_provider.dart';
 import 'package:ghostclass/providers/profile_hydration_service.dart';
 import 'package:ghostclass/providers/security_provider.dart';
 import 'package:ghostclass/services/api_service.dart';
+import 'package:ghostclass/services/dio_service.dart';
 import 'package:ghostclass/services/logger.dart';
 import 'package:ghostclass/services/secure_storage.dart';
 
@@ -38,7 +39,17 @@ class SessionHealingService extends Notifier<void> {
     final healAttemptId = DateTime.now().microsecondsSinceEpoch.toString();
 
     final api = ref.read(apiServiceProvider)..suppress401 = true;
-    AppLogger.e('AuthNotifier: 401 DETECTED. Attempting self-healing...');
+    var isExplicitEzygoExpiry = false;
+    try {
+      isExplicitEzygoExpiry = ref
+          .read(dioServiceProvider)
+          .consumeExplicitEzygo401();
+    } on Object {
+      isExplicitEzygoExpiry = false;
+    }
+    AppLogger.w(
+      'AuthNotifier: 401 DETECTED (explicitEzygo: $isExplicitEzygoExpiry). Attempting self-healing...',
+    );
     AppLogger.d(
       'AuthNotifier [HEAL-$healAttemptId]: Starting heal with $_consecutiveHealFailures prior failures',
     );
@@ -69,7 +80,7 @@ class SessionHealingService extends Notifier<void> {
 
       final supabaseToken = await authNotifier.getFreshSupabaseToken();
       if (supabaseToken == null) {
-        AppLogger.e(
+        AppLogger.w(
           'AuthNotifier [HEAL-$healAttemptId]: Supabase token unavailable, logging out',
         );
         await authNotifier.logout();
@@ -117,6 +128,18 @@ class SessionHealingService extends Notifier<void> {
           syncRes.data is Map<String, dynamic>) {
         final syncData = syncRes.data as Map<String, dynamic>;
         final syncedToken = (syncData['ezygo_token'] as String?)?.trim();
+
+        if (isExplicitEzygoExpiry &&
+            (syncedToken == null ||
+                syncedToken.isEmpty ||
+                syncedToken == oldToken?.value)) {
+          AppLogger.w(
+            'AuthNotifier [HEAL-$healAttemptId]: EzyGo token explicitly expired and backend has no newer token. Logging out.',
+          );
+          _consecutiveHealFailures = 0;
+          await authNotifier.logout();
+          return;
+        }
 
         if (syncedToken != null && syncedToken.isNotEmpty) {
           try {

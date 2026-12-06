@@ -129,7 +129,7 @@ class EzygoBatchFetcher {
         if (_lastCircuitBreakerLog == null ||
             now.difference(_lastCircuitBreakerLog!) > logThrottle) {
           _lastCircuitBreakerLog = now;
-          AppLogger.e(
+          AppLogger.w(
             'EzygoBatchFetcher: CIRCUIT BREAKER ACTIVE. Blocking network request logic for $path',
           );
         } else {
@@ -327,31 +327,39 @@ class EzygoBatchFetcher {
   }
 
   /// Manually clears the local cache (e.g. on logout or manual refresh).
-  void clearAll({bool setOutageState = true}) {
+  ///
+  /// When [abortQueue] is false, queued callers continue with fresh network
+  /// requests instead of receiving cancellation errors while cache and
+  /// generation counters are invalidated.
+  void clearAll({bool setOutageState = true, bool abortQueue = true}) {
     _cache.clear();
-    _inFlight.clear();
+    if (abortQueue) {
+      _inFlight.clear();
+    }
     if (setOutageState) {
       _setOutage(false);
       _outageTimestamp = null;
     }
     _generation++;
 
-    // Reject all pending completers in the queue with a cancellation error
-    for (final completer in _queue) {
-      if (!completer.isCompleted) {
-        completer.completeError(
-          const AppException(
-            message: 'Ezygo fetch queue cleared.',
-            type: AppExceptionType.network,
-          ),
-        );
+    if (abortQueue) {
+      // Reject all pending completers in the queue with a cancellation error
+      for (final completer in _queue) {
+        if (!completer.isCompleted) {
+          completer.completeError(
+            const AppException(
+              message: 'Ezygo fetch queue cleared.',
+              type: AppExceptionType.network,
+            ),
+          );
+        }
       }
+      _queue.clear();
+      _activeRequests = 0;
     }
-    _queue.clear();
-    _activeRequests = 0;
 
     AppLogger.i(
-      'EzygoBatchFetcher: Cache, Outage, Queue cleared & Requests reset. Generation updated to $_generation.',
+      'EzygoBatchFetcher: Cache${setOutageState ? ", Outage" : ""}${abortQueue ? ", Queue" : ""} cleared & Generation updated to $_generation.',
     );
   }
 }

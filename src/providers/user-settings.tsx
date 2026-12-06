@@ -28,6 +28,10 @@ import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
 import * as Sentry from "@sentry/nextjs";
 import { logger } from "@/lib/logger";
+import {
+  isSupabaseAbortError,
+  toNormalizedPostgrestError,
+} from "@/lib/error-handling";
 import { disabledCoursesSchema } from "@/lib/validation/text";
 import { resetWorkingSummaryEndpoint } from "@/hooks/courses/attendance";
 
@@ -300,13 +304,13 @@ function useUserSettingsState() {
         .maybeSingle();
 
       if (error) {
-        const err = new Error(error.message);
-        err.name = "PostgrestError";
-        Object.assign(err, error);
-        Sentry.captureException(err, {
-          tags: { code: error.code },
-          extra: { details: error.details, hint: error.hint },
-        });
+        const err = toNormalizedPostgrestError(error);
+        if (!isSupabaseAbortError(error) && error.code !== "PGRST116") {
+          Sentry.captureException(err, {
+            tags: { code: error.code },
+            extra: { details: error.details, hint: error.hint },
+          });
+        }
         throw err;
       }
       return data as UserSettings | null;
@@ -350,13 +354,13 @@ function useUserSettingsState() {
       });
 
       if (error) {
-        const err = new Error(error.message);
-        err.name = "PostgrestError";
-        Object.assign(err, error);
-        Sentry.captureException(err, {
-          tags: { code: error.code },
-          extra: { details: error.details, hint: error.hint },
-        });
+        const err = toNormalizedPostgrestError(error);
+        if (!isSupabaseAbortError(error)) {
+          Sentry.captureException(err, {
+            tags: { code: error.code },
+            extra: { details: error.details, hint: error.hint },
+          });
+        }
         throw err;
       }
     },

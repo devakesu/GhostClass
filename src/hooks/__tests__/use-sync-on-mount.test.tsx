@@ -192,6 +192,22 @@ describe("useSyncOnMount", () => {
     );
   });
 
+  it("treats Active service outage as non-fatal without logging error", async () => {
+    const outageErr = new Error("Active service outage");
+    outageErr.name = "ActiveServiceOutageError";
+    vi.mocked(axios.get).mockRejectedValueOnce(outageErr);
+
+    const { result } = renderHook(() => useSyncOnMount(defaultOptions));
+
+    await waitFor(() => {
+      expect(logger.dev).toHaveBeenCalledWith(
+        expect.stringContaining("active_service_outage"),
+      );
+    });
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(result.current.isSyncing).toBe(false);
+  });
+
   it("should share in-flight request across concurrent mounts", async () => {
     vi.mocked(axios.get).mockResolvedValue({
       status: 200,

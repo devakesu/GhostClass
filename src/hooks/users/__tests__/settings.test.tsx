@@ -144,6 +144,16 @@ describe("settings hooks", () => {
         semester: "even",
         academicYear: "2023-24",
       });
+
+      const firstSnapshot = result.current;
+      // Calling useFetchUserSettings with enabled: false does not issue requests
+      vi.mocked(axios.get).mockClear();
+      const { result: disabledResult } = renderHook(
+        () => useFetchUserSettings({ enabled: false }),
+        { wrapper },
+      );
+      expect(axios.get).not.toHaveBeenCalled();
+      expect(disabledResult.current.data).toEqual(firstSnapshot.data);
     });
   });
 });

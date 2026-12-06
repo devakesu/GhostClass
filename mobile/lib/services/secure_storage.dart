@@ -107,12 +107,33 @@ class SecureStorageService {
 
   // ─── Safe Storage Helpers ──────────────────────────────────────────────────
 
+  bool _keystoreUnavailable = false;
+
   Future<void> _safeWrite({required String key, required String value}) async {
     try {
       await _storage.write(key: key, value: value);
     } on Object catch (e, st) {
+      if (_keystoreUnavailable) {
+        AppLogger.d(
+          'SecureStorage: Skipping write for $key (keystore unavailable)',
+        );
+        rethrow;
+      }
+      final healed = await _selfHeal(e);
+      if (healed) {
+        try {
+          await _storage.write(key: key, value: value);
+          return;
+        } on Object catch (retryErr, retrySt) {
+          AppLogger.e(
+            'SecureStorage: Write failed after self-heal for key: $key',
+            retryErr,
+            retrySt,
+          );
+          rethrow;
+        }
+      }
       AppLogger.e('SecureStorage: Error during write of key: $key', e, st);
-      await _selfHeal(e);
       rethrow;
     }
   }
@@ -121,11 +142,16 @@ class SecureStorageService {
     try {
       return await _storage.read(key: key);
     } on Object catch (e, st) {
-      AppLogger.e('SecureStorage: Error during read of key: $key', e, st);
+      if (_keystoreUnavailable) {
+        if (_isUnrecoverableError(e)) return null;
+        rethrow;
+      }
       await _selfHeal(e);
       if (_isUnrecoverableError(e)) {
+        AppLogger.w('SecureStorage: Cleared unreadable key $key after heal');
         return null;
       }
+      AppLogger.e('SecureStorage: Error during read of key: $key', e, st);
       rethrow;
     }
   }
@@ -134,8 +160,27 @@ class SecureStorageService {
     try {
       await _storage.delete(key: key);
     } on Object catch (e, st) {
+      if (_keystoreUnavailable) {
+        AppLogger.d(
+          'SecureStorage: Skipping delete for $key (keystore unavailable)',
+        );
+        rethrow;
+      }
+      final healed = await _selfHeal(e);
+      if (healed) {
+        try {
+          await _storage.delete(key: key);
+          return;
+        } on Object catch (retryErr, retrySt) {
+          AppLogger.e(
+            'SecureStorage: Delete failed after self-heal for key: $key',
+            retryErr,
+            retrySt,
+          );
+          rethrow;
+        }
+      }
       AppLogger.e('SecureStorage: Error during delete of key: $key', e, st);
-      await _selfHeal(e);
       rethrow;
     }
   }
@@ -156,20 +201,29 @@ class SecureStorageService {
         errStr.contains('javax.crypto.AEADBadTagException');
   }
 
-  Future<void> _selfHeal(Object error) async {
-    if (!_isUnrecoverableError(error)) {
-      AppLogger.e(
-        'SecureStorage: Transient error detected ($error), skipping self-heal.',
-      );
-      return;
+  Future<bool> _selfHeal(Object error) async {
+    if (_keystoreUnavailable || !_isUnrecoverableError(error)) {
+      if (!_isUnrecoverableError(error)) {
+        AppLogger.w(
+          'SecureStorage: Transient error detected ($error), skipping self-heal.',
+        );
+      }
+      return false;
     }
-    AppLogger.e(
+    AppLogger.w(
       'SecureStorage: Executing self-healing routine due to unrecoverable exception: $error',
     );
     try {
       await _storage.deleteAll();
+      return true;
     } on Object catch (e, st) {
-      AppLogger.e('SecureStorage: Self-healing deleteAll failed', e, st);
+      _keystoreUnavailable = true;
+      AppLogger.e(
+        'SecureStorage: Self-healing deleteAll failed; disabling retries for this session',
+        e,
+        st,
+      );
+      return false;
     }
   }
 

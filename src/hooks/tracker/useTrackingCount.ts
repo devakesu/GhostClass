@@ -2,9 +2,12 @@ import { createClient } from "@/lib/supabase/client";
 import { useQuery } from "@tanstack/react-query";
 import { UserProfile } from "@/types";
 import { useFetchAcademicYear, useFetchSemester } from "../users/settings";
-import * as Sentry from "@sentry/nextjs";
 import { redact } from "@/lib/utils";
 import { logger } from "@/lib/logger";
+import {
+  captureSupabaseException,
+  isSupabaseAbortError,
+} from "@/lib/error-handling";
 
 export function useTrackingCount(
   user: Pick<UserProfile, "id" | "username"> | null | undefined,
@@ -36,19 +39,22 @@ export function useTrackingCount(
         .eq("year", academicYearData);
 
       if (error) {
-        logger.error("Error fetching count:", error);
-
-        Sentry.captureException(error, {
-          tags: {
-            type: "tracking_count_fetch_error",
-            location: "useTrackingCount/queryFn",
-          },
-          extra: {
-            userId: redact("id", String(user?.id)),
-            semester: semesterData,
-            year: academicYearData,
-          },
-        });
+        if (!isSupabaseAbortError(error)) {
+          logger.error("Error fetching count:", error);
+          captureSupabaseException(error, {
+            tags: {
+              type: "tracking_count_fetch_error",
+              location: "useTrackingCount/queryFn",
+            },
+            extra: {
+              userId: redact("id", String(user?.id)),
+              semester: semesterData,
+              year: academicYearData,
+            },
+          });
+        } else {
+          logger.dev("Tracking count fetch aborted");
+        }
 
         return 0;
       }

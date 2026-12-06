@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { after, type NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getAdminClient } from "@/lib/supabase/admin";
@@ -29,6 +30,46 @@ import {
 } from "@/lib/validation/text";
 
 export const dynamic = "force-dynamic";
+
+const EXPIRED_EZYGO_TOKEN_TTL_MS = 15 * 60 * 1000;
+const expiredEzygoTokens = new Map<string, number>();
+
+function hashTokenForCache(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function isEzygoSyncAuthExpiredError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const obj = err as { name?: unknown; message?: unknown };
+  if (obj.name === "EzyGoSyncAuthError") return true;
+  if (typeof obj.message === "string") {
+    return (
+      obj.message.includes("EzyGo token expired (401)") ||
+      obj.message.includes("EzyGo Profile failed: 401")
+    );
+  }
+  return false;
+}
+
+function isTokenRecentlyMarkedExpired(token: string): boolean {
+  const key = hashTokenForCache(token);
+  const expiresAt = expiredEzygoTokens.get(key);
+  if (!expiresAt) return false;
+  if (Date.now() > expiresAt) {
+    expiredEzygoTokens.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function markTokenExpired(token: string): void {
+  const key = hashTokenForCache(token);
+  if (expiredEzygoTokens.size >= 500) {
+    const firstKey = expiredEzygoTokens.keys().next().value;
+    if (firstKey) expiredEzygoTokens.delete(firstKey);
+  }
+  expiredEzygoTokens.set(key, Date.now() + EXPIRED_EZYGO_TOKEN_TTL_MS);
+}
 
 function validateRequestOrigin(req: NextRequest): NextResponse | null {
   if (process.env.NODE_ENV === "development") return null;
@@ -263,7 +304,14 @@ async function performSyncAndFetchUser(
       syncResult,
     };
   } catch (err) {
-    logger.warn("Synchronous profile sync failed", err);
+    if (isEzygoSyncAuthExpiredError(err)) {
+      markTokenExpired(token);
+      logger.warn(
+        "Synchronous profile sync skipped: EzyGo token expired (401)",
+      );
+    } else {
+      logger.warn("Synchronous profile sync failed", err);
+    }
     return { updatedUser: existingUser, syncResult: null };
   }
 }
@@ -313,7 +361,7 @@ async function loadExistingUserBundle(
           );
         }
       }
-      if (!syncToken) return;
+      if (!syncToken || isTokenRecentlyMarkedExpired(syncToken)) return;
       try {
         await performProfileSync(
           syncToken,
@@ -323,7 +371,14 @@ async function loadExistingUserBundle(
           existingUser,
         );
       } catch (err) {
-        logger.warn("Profile background sync failed", err);
+        if (isEzygoSyncAuthExpiredError(err)) {
+          markTokenExpired(syncToken);
+          logger.warn(
+            "Profile background sync skipped: EzyGo token expired (401)",
+          );
+        } else {
+          logger.warn("Profile background sync failed", err);
+        }
       }
     });
   }

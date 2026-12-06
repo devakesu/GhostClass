@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ghostclass/config/app_config.dart';
 import 'package:ghostclass/logic/app_exception.dart';
+import 'package:ghostclass/logic/error_utils.dart';
 import 'package:ghostclass/logic/ezygo_batch_fetcher.dart';
 import 'package:ghostclass/providers/auth_provider.dart';
 import 'package:ghostclass/providers/outage_provider.dart';
@@ -31,7 +32,7 @@ class EzygoService {
     return token;
   }
 
-  void clearCaches() => _fetcher.clearAll();
+  void clearCaches() => _fetcher.clearAll(abortQueue: false);
 
   Future<Response<dynamic>> fetchCourses(SecureStorageService storage) async {
     final token = await storage.getNormalizedEzygoToken();
@@ -150,8 +151,20 @@ class EzygoService {
       if (res.statusCode == 200) {
         await storage.saveCachedData(cacheKey, res.data, ttl: ttl);
         return res.data;
+      } else if (res.statusCode == 401) {
+        throw const AppException(
+          message: 'Session expired. Please log in again.',
+          type: AppExceptionType.unauthorized,
+          statusCode: 401,
+        );
       } else {
-        throw Exception('Status code: ${res.statusCode}');
+        throw AppException(
+          message: formatApiError(res.data, path),
+          type: (res.statusCode ?? 0) >= 500
+              ? AppExceptionType.server
+              : AppExceptionType.network,
+          statusCode: res.statusCode,
+        );
       }
     } on Object catch (e) {
       AppLogger.w(
@@ -189,13 +202,26 @@ class EzygoService {
     ]);
 
     final leavesRes = results[0] as Response<dynamic>;
-    if (leavesRes.statusCode != 200) {
-      AppLogger.e(
-        'EzygoService.fetchLeaveData: Leaves request failed with ${leavesRes.statusCode}',
+    if (leavesRes.statusCode == 401) {
+      AppLogger.w(
+        'EzygoService.fetchLeaveData: Leaves request returned 401 (Token expired)',
       );
       throw const AppException(
+        message: 'Session expired. Please log in again.',
+        type: AppExceptionType.unauthorized,
+        statusCode: 401,
+      );
+    }
+    if (leavesRes.statusCode != 200) {
+      AppLogger.w(
+        'EzygoService.fetchLeaveData: Leaves request failed with ${leavesRes.statusCode}',
+      );
+      throw AppException(
         message: 'Failed to fetch complete leave data. Please try again.',
-        type: AppExceptionType.network,
+        type: (leavesRes.statusCode ?? 0) >= 500
+            ? AppExceptionType.server
+            : AppExceptionType.network,
+        statusCode: leavesRes.statusCode,
       );
     }
 

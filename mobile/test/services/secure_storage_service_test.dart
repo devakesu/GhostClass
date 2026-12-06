@@ -455,6 +455,56 @@ void main() {
 
         verify(() => mockStorage.deleteAll()).called(1);
       });
+
+      test(
+        'Unrecoverable error on write retries once after self-heal succeeds',
+        () async {
+          final unrecoverableError = Exception(
+            'PlatformException(storage_key_error, Keystore corrupted, null, null)',
+          );
+          var attempts = 0;
+          when(
+            () => mockStorage.write(
+              key: any(named: 'key'),
+              value: any(named: 'value'),
+            ),
+          ).thenAnswer((_) async {
+            attempts++;
+            if (attempts == 1) throw unrecoverableError;
+          });
+          when(() => mockStorage.deleteAll()).thenAnswer((_) async {});
+
+          await service.saveEzygoToken('healed-token');
+
+          expect(attempts, 2);
+          verify(() => mockStorage.deleteAll()).called(1);
+        },
+      );
+
+      test(
+        'Disables repeated self-heal when deleteAll throws permanently',
+        () async {
+          final unrecoverableError = Exception('KeyStoreException');
+          when(
+            () => mockStorage.write(
+              key: any(named: 'key'),
+              value: any(named: 'value'),
+            ),
+          ).thenThrow(unrecoverableError);
+          when(() => mockStorage.deleteAll()).thenThrow(unrecoverableError);
+
+          await expectLater(
+            service.saveEzygoToken('t1'),
+            throwsA(isA<Exception>()),
+          );
+          await expectLater(
+            service.saveEzygoToken('t2'),
+            throwsA(isA<Exception>()),
+          );
+
+          verify(() => mockStorage.deleteAll()).called(1);
+        },
+      );
     });
 
     test('Provider returns SecureStorageService', () {
