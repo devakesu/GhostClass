@@ -170,6 +170,15 @@ jobs:
           echo "✓ All checked commit signatures verified successfully."
           echo "========================================================"
 
+      - name: Verify component version bumps
+        if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'
+        env:
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+          PR_ACTOR: ${{ github.event.pull_request.user.login || github.actor }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/check-pr-versions.js
+
       - name: Validate Dependabot config
         run: |
           set -euo pipefail

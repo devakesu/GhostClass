@@ -16,6 +16,7 @@ const {
   bumpComponent,
 } = require("../bump-version");
 const { parsePushRefs } = require("../pre-push-bump");
+const { validateComponentVersions } = require("../check-pr-versions");
 
 const tempDirs: string[] = [];
 
@@ -193,5 +194,58 @@ describe("versioning scripts", () => {
         remoteSha: "000000",
       },
     ]);
+  });
+
+  it("blocks PRs when a changed component matches base version or existing tag", () => {
+    const baseState = {
+      web: { baseVersion: "4.7.4", headVersion: "4.7.4", tagExists: false },
+      mobile: { baseVersion: "4.7.2", headVersion: "4.7.2", tagExists: false },
+      backup: { baseVersion: "1.0.0", headVersion: "1.0.0", tagExists: false },
+    };
+
+    const unbumped = validateComponentVersions({
+      changedFiles: ["src/app/page.tsx"],
+      components: baseState,
+      baseRef: "origin/main",
+    });
+    expect(unbumped.ok).toBe(false);
+    expect(unbumped.errors[0]).toContain("version is still 4.7.4");
+
+    const tagCollision = validateComponentVersions({
+      changedFiles: ["src/app/page.tsx"],
+      components: {
+        ...baseState,
+        web: { baseVersion: "4.7.4", headVersion: "4.7.5", tagExists: true },
+      },
+      baseRef: "origin/main",
+    });
+    expect(tagCollision.ok).toBe(false);
+    expect(tagCollision.errors[0]).toContain("web-v4.7.5");
+
+    const clean = validateComponentVersions({
+      changedFiles: ["src/app/page.tsx"],
+      components: {
+        ...baseState,
+        web: { baseVersion: "4.7.4", headVersion: "4.7.5", tagExists: false },
+      },
+      baseRef: "origin/main",
+    });
+    expect(clean.ok).toBe(true);
+    expect(clean.checked).toEqual(["web@4.7.5"]);
+
+    const docsOnly = validateComponentVersions({
+      changedFiles: ["docs/VERSIONING.md"],
+      components: baseState,
+      baseRef: "origin/main",
+    });
+    expect(docsOnly.ok).toBe(true);
+
+    const skipped = validateComponentVersions({
+      changedFiles: ["src/app/page.tsx"],
+      components: baseState,
+      skipRelease: true,
+      baseRef: "origin/main",
+    });
+    expect(skipped.ok).toBe(true);
   });
 });
