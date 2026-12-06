@@ -446,7 +446,7 @@ void main() {
           calls++;
           if (calls <= 3) return gate.future;
           final path = inv.positionalArguments[0] as String;
-          return Future.value(
+          return Future.syncValue(
             Response<dynamic>(
               requestOptions: RequestOptions(path: path),
               statusCode: 200,

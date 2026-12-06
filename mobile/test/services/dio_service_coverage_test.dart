@@ -128,10 +128,10 @@ void main() {
 
       when(
         () => mockAppCheck.getToken(any()),
-      ).thenAnswer((_) => Future.value('new-token'));
+      ).thenAnswer((_) => Future.syncValue('new-token'));
       when(
         () => mockAppCheck.getToken(),
-      ).thenAnswer((_) => Future.value('new-token'));
+      ).thenAnswer((_) => Future.syncValue('new-token'));
 
       await dioService.dio
           .get<dynamic>('/test')
@@ -145,8 +145,10 @@ void main() {
     test('handles empty token case', () async {
       when(
         () => mockAppCheck.getToken(any()),
-      ).thenAnswer((_) => Future.value(''));
-      when(() => mockAppCheck.getToken()).thenAnswer((_) => Future.value(''));
+      ).thenAnswer((_) => Future.syncValue(''));
+      when(
+        () => mockAppCheck.getToken(),
+      ).thenAnswer((_) => Future.syncValue(''));
 
       final options = RequestOptions(
         path: '/test',

@@ -76,7 +76,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
     final cache = startupFlow.startupCache;
     if (cache is _StartupSnapshot &&
         _canUseStartupCache(sessionKey, startupFlow)) {
-      return Future<_StartupSnapshot>.value(cache);
+      return Future<_StartupSnapshot>.syncValue(cache);
     }
 
     final inFlight = startupFlow.startupInFlight;
