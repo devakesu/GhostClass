@@ -95,7 +95,7 @@ insights!
 - **Next.js 16.4.6** - React 19 with App Router
 - **TypeScript 7.0.2** - Native compiler (@typescript/native) with TS 6.0.2 for linting compatibility
 - **Flutter 3.50.0** - Cross-platform native mobile application
-- **Node.js** - v26.13.1+
+- **Node.js** - v26.14.0+
 
 ### Styling & UI
 

@@ -6,15 +6,15 @@ ARG SOURCE_DATE_EPOCH=1767225600
 # ===============================
 # 0.1. Base layer with npm upgrade (pinned by hash)
 # ===============================
-FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS base
+FROM node:26.14.0-alpine3.25@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS base
 
 # Update npm to version 12 without using `npm install -g` (avoids scorecard "npmCommand not pinned" flag).
 # /usr/local/bin/npm already symlinks to /usr/local/lib/node_modules/npm/bin/npm-cli.js,
 # so overwriting that directory via tar achieves the same result with no unpinned npm invocation.
 # The tarball is verified by SHA-256 before extraction.
 RUN apk add --no-cache wget && \
-  wget -O /tmp/npm.tgz https://registry.npmjs.org/npm/-/npm-12.2.2.tgz && \
-  echo "07fecbf753e2c3bc10ebeb3e9ed8738f6a0cc1292998b79e2e9f1dd2a5525e0c  /tmp/npm.tgz" | sha256sum -c - && \
+  wget -O /tmp/npm.tgz https://registry.npmjs.org/npm/-/npm-12.2.3.tgz && \
+  echo "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897  /tmp/npm.tgz" | sha256sum -c - && \
   rm -rf /usr/local/lib/node_modules/npm && \
   mkdir -p /usr/local/lib/node_modules/npm && \
   tar -xz --strip-components=1 -C /usr/local/lib/node_modules/npm -f /tmp/npm.tgz && \
@@ -203,7 +203,7 @@ RUN sed -i -E 's|(process\.env\.NEXT_PRIVATE_STANDALONE_DIR[ =]+["'"'"'])/app/?(
 # ===============================
 # 3. Runtime layer
 # ===============================
-FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runner
+FROM node:26.14.0-alpine3.25@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS runner
 
 ARG SOURCE_DATE_EPOCH
 ARG APP_COMMIT_SHA
@@ -252,11 +252,11 @@ RUN addgroup --system --gid 1001 nodejs && \
     set -eu; \
     ARCH=$(uname -m); \
     case "${ARCH}" in \
-      x86_64) INF_ARCH="amd64"; EXPECTED_SHA="b0ddefa3f744f66cdeb5c5beab94ce3c28c7d12a4db03de612c0eb079f6a5655" ;; \
-      aarch64|arm64) INF_ARCH="arm64"; EXPECTED_SHA="f2e637e4d91e0075f849434a9537f301e83b46c803125dc247aefe534aa127ff" ;; \
+      x86_64) INF_ARCH="amd64"; EXPECTED_SHA="e0838b649e3cbf61a991e6eac4d9877ecadcbdbf233e4b5e988a1e9063482848" ;; \
+      aarch64|arm64) INF_ARCH="arm64"; EXPECTED_SHA="cd0f3f84d6275edb05418156856fc3f2a1bf68e8a13ae15c5fd3a7e39a82a35f" ;; \
       *) echo "Unsupported arch: ${ARCH}"; exit 1 ;; \
     esac; \
-    wget -O /tmp/infisical.tar.gz "https://github.com/Infisical/cli/releases/download/v0.45.8/cli_0.45.8_linux_${INF_ARCH}.tar.gz" && \
+    wget -O /tmp/infisical.tar.gz "https://github.com/Infisical/cli/releases/download/v0.45.19/cli_0.45.19_linux_${INF_ARCH}.tar.gz" && \
     echo "${EXPECTED_SHA}  /tmp/infisical.tar.gz" | sha256sum -c - && \
     tar -xz -C /usr/local/bin -f /tmp/infisical.tar.gz infisical && \
     rm -f /tmp/infisical.tar.gz
@@ -270,7 +270,17 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 
 # Clean up
+# Remove unused package-manager tooling from the runtime image (node server.js does not need them,
+# and bundled dependencies such as tar/undici/brace-expansion trigger container CVE scans).
 RUN rm -rf \
+    /usr/local/lib/node_modules/npm \
+    /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm \
+    /usr/local/bin/npx \
+    /usr/local/bin/corepack \
+    /opt/yarn* \
+    /usr/local/bin/yarn \
+    /usr/local/bin/yarnpkg \
     /usr/share/man/* \
     /usr/share/doc/* \
     /var/cache/apk/* \

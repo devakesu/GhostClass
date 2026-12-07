@@ -65,7 +65,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         if: needs.changes.outputs.web == 'true'
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
           cache: "npm"
 
       - name: Install dependencies
@@ -141,7 +141,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         if: needs.changes.outputs.web == 'true'
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
           cache: "npm"
 
       - name: Install dependencies
