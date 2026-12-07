@@ -44,7 +44,7 @@
   ],
   "overrides": {
     "serialize-javascript": "^7.0.5",
-    "tar": "^7.5.15",
+    "tar": "^8.0.2",
     "js-yaml": "^4.1.1",
     "rollup": "^4.60.3",
     "source-map": "^0.8.0",
