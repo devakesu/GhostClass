@@ -17,6 +17,8 @@ import 'package:ghostclass/services/secure_storage.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as supabase;
 
+import '../coverage_helper.dart';
+
 class _MockApiService extends Mock implements ApiService {}
 
 class _MockSecureStorageService extends Mock implements SecureStorageService {}
@@ -33,6 +35,18 @@ final class InvalidationObserver extends ProviderObserver {
   @override
   void didDisposeProvider(ProviderObserverContext context) {
     disposedProviders.add(context.provider);
+    super.didDisposeProvider(context);
+  }
+}
+
+final class _CallbackInvalidationObserver extends ProviderObserver {
+  _CallbackInvalidationObserver({required this.onDispose});
+
+  final void Function(Object provider) onDispose;
+
+  @override
+  void didDisposeProvider(ProviderObserverContext context) {
+    onDispose(context.provider);
     super.didDisposeProvider(context);
   }
 }
@@ -425,6 +439,191 @@ void main() {
 
         expect(ProfileHydrationService.semestersDiffer(null, 'odd'), false);
         expect(ProfileHydrationService.semestersDiffer('odd', null), false);
+      },
+    );
+
+    test(
+      'applyProfileResponseData updates authProvider classField BEFORE invalidating screen providers when placeholder class merges to official EzyGo class',
+      () async {
+        final observer = InvalidationObserver();
+        late ProviderContainer container;
+        var containerDisposed = false;
+        String? classNameWhenDashboardInvalidated;
+
+        final orderingObserver = _CallbackInvalidationObserver(
+          onDispose: (provider) {
+            observer.disposedProviders.add(provider);
+            if (!containerDisposed && provider == dashboardProvider) {
+              classNameWhenDashboardInvalidated = container
+                  .read(authProvider)
+                  .value
+                  ?.profile
+                  ?.classField
+                  ?.name;
+            }
+          },
+        );
+
+        const placeholderClass = UserClass(
+          id: 'class-even-uuid',
+          name: 'CSBS even 2025-26',
+        );
+        final initialUser = AuthenticatedUser(
+          supabaseUserId: 'user-1',
+          ezygoToken: EncryptedValue.fromPlaintext('token'),
+          settings: const UserSettings(
+            bunkCalculatorEnabled: true,
+            targetPercentage: 75,
+            disabledCourses: {},
+            semester: 'even',
+            academicYear: '2025-26',
+          ),
+          profile: const UserProfile(
+            firstName: 'Test',
+            currentSemester: 'even',
+            currentYear: '2025-26',
+            classField: placeholderClass,
+          ),
+        );
+
+        container = ProviderContainer(
+          observers: [orderingObserver],
+          overrides: [
+            authProvider.overrideWith(() => MockAuthNotifier(initialUser)),
+            apiServiceProvider.overrideWithValue(mockApi),
+            secureStorageProvider.overrideWithValue(mockStorage),
+            supabaseClientProvider.overrideWithValue(mockSupabase),
+          ],
+        );
+        addTearDown(() {
+          containerDisposed = true;
+          container.dispose();
+        });
+
+        await container.read(authProvider.future);
+        await container.read(academicProvider.future);
+        final sub = container.listen(dashboardProvider, (_, _) {});
+        addTearDown(sub.close);
+
+        observer.disposedProviders.clear();
+        classNameWhenDashboardInvalidated = null;
+
+        await container
+            .read(profileHydrationServiceProvider.notifier)
+            .applyProfileResponseData(
+              currentUser: initialUser,
+              data: {
+                'first_name': 'Test',
+                'current_semester': 'even',
+                'current_year': '2025-26',
+                'class': {
+                  'id': 'class-even-uuid',
+                  'name': 'S6 CSBS',
+                  'sem': 'even',
+                  'year': '2025-26',
+                },
+                'settings': {
+                  'bunk_calculator_enabled': true,
+                  'target_percentage': 75,
+                  'disabled_courses': <String, dynamic>{},
+                  'course_targets': <String, int>{},
+                },
+              },
+            );
+
+        expect(
+          classNameWhenDashboardInvalidated,
+          equals('S6 CSBS'),
+          reason:
+              'authProvider must already hold the merged official class before dashboardProvider is invalidated',
+        );
+        expect(
+          container.read(authProvider).value?.profile?.classField?.id,
+          equals('class-even-uuid'),
+        );
+        expect(
+          container.read(authProvider).value?.settings.semester,
+          equals('even'),
+        );
+        expect(
+          container.read(authProvider).value?.settings.academicYear,
+          equals('2025-26'),
+        );
+        expect(observer.disposedProviders.contains(dashboardProvider), isTrue);
+        verify(() => mockStorage.clearAllCachedData()).called(1);
+      },
+    );
+
+    test(
+      'refreshProfile bypassCooldown executes immediately even within 5s of previous refresh',
+      () async {
+        final initialUser = AuthenticatedUser(
+          supabaseUserId: 'user-1',
+          ezygoToken: EncryptedValue.fromPlaintext('token'),
+          settings: UserSettings.defaults(),
+          profile: const UserProfile(
+            firstName: 'Test',
+            currentSemester: 'odd',
+            currentYear: '2025-26',
+            classField: UserClass(id: 'c1', name: 'S5 CSBS'),
+          ),
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            authProvider.overrideWith(() => MockAuthNotifier(initialUser)),
+            apiServiceProvider.overrideWithValue(mockApi),
+            secureStorageProvider.overrideWithValue(mockStorage),
+            supabaseClientProvider.overrideWithValue(mockSupabase),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await container.read(authProvider.future);
+
+        var callCount = 0;
+        when(
+          () => mockApi.refreshProfile(
+            any(),
+            sync: any(named: 'sync'),
+            force: any(named: 'force'),
+          ),
+        ).thenAnswer((_) async {
+          callCount++;
+          return Response<dynamic>(
+            requestOptions: RequestOptions(path: '/profile'),
+            statusCode: 200,
+            data: {
+              'first_name': 'Test',
+              'current_semester': callCount == 1 ? 'odd' : 'even',
+              'current_year': '2025-26',
+              'class': {
+                'id': callCount == 1 ? 'c1' : 'c2',
+                'name': callCount == 1 ? 'S5 CSBS' : 'CSBS even 2025-26',
+              },
+            },
+          );
+        });
+
+        final hydration = container.read(
+          profileHydrationServiceProvider.notifier,
+        );
+
+        // First forced refresh sets _lastRefresh = now
+        await hydration.refreshProfile(force: true);
+        expect(callCount, 1);
+
+        // Immediate second forced refresh without bypassCooldown is debounced
+        await hydration.refreshProfile(force: true);
+        expect(callCount, 1);
+
+        // Immediate forced refresh WITH bypassCooldown runs and updates classField
+        await hydration.refreshProfile(force: true, bypassCooldown: true);
+        expect(callCount, 2);
+        expect(
+          container.read(authProvider).value?.profile?.classField?.name,
+          equals('CSBS even 2025-26'),
+        );
       },
     );
   });

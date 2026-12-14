@@ -115,4 +115,52 @@ void main() {
       expect(find.byType(DashboardScreen), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'DashboardScreen shows blocking switching overlay while academicPeriodSwitchingProvider is true',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            dashboardProvider.overrideWith(
+              () => MockDashboardNotifier(sampleDashboardData),
+            ),
+            academicProvider.overrideWith(
+              () => MockAcademicNotifier(
+                AcademicState(
+                  semester: sampleDashboardData.selectedSemester,
+                  year: sampleDashboardData.selectedYear,
+                ),
+              ),
+            ),
+            authProvider.overrideWith(
+              () => MockAuthNotifier(sampleUser.copyWith(isSyncing: false)),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const DashboardScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(LoadingOverlay), findsNothing);
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(DashboardScreen)),
+      );
+      container.read(academicPeriodSwitchingProvider.notifier).isSwitching =
+          true;
+      await tester.pump();
+
+      expect(find.byType(LoadingOverlay), findsOneWidget);
+      expect(find.text('Switching academic period...'), findsOneWidget);
+
+      container.read(academicPeriodSwitchingProvider.notifier).isSwitching =
+          false;
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LoadingOverlay), findsNothing);
+    },
+  );
 }

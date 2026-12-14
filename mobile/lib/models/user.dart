@@ -168,8 +168,9 @@ class UserProfile {
   };
 }
 
+@immutable
 class UserClass {
-  UserClass({required this.id, required this.name});
+  const UserClass({required this.id, required this.name});
 
   factory UserClass.fromJson(Map<String, dynamic> json) => UserClass(
     id: json['id'] as String? ?? '',
@@ -177,6 +178,17 @@ class UserClass {
   );
   final String id;
   final String name;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UserClass &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name;
+
+  @override
+  int get hashCode => Object.hash(id, name);
 
   Map<String, dynamic> toJson() => {'id': id, 'name': name};
 }

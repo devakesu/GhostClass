@@ -754,9 +754,12 @@ class AuthNotifier extends AsyncNotifier<AuthenticatedUser?>
 
   // ─── Delegation Facades ────────────────────────────────────────────────────
 
-  Future<void> refreshProfile({bool force = false}) => ref
+  Future<void> refreshProfile({
+    bool force = false,
+    bool bypassCooldown = false,
+  }) => ref
       .read(profileHydrationServiceProvider.notifier)
-      .refreshProfile(force: force);
+      .refreshProfile(force: force, bypassCooldown: bypassCooldown);
 
   Future<void> syncProfile() =>
       ref.read(profileHydrationServiceProvider.notifier).syncProfile();
