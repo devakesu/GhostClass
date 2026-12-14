@@ -264,7 +264,7 @@ void main() {
 
   group('UserClass Model', () {
     test('creates UserClass with required fields', () {
-      final userClass = UserClass(id: 'class001', name: 'Engineering - CSE');
+      const userClass = UserClass(id: 'class001', name: 'Engineering - CSE');
 
       expect(userClass.id, 'class001');
       expect(userClass.name, 'Engineering - CSE');
@@ -280,7 +280,7 @@ void main() {
     });
 
     test('can be converted to JSON', () {
-      final userClass = UserClass(id: 'class001', name: 'Engineering');
+      const userClass = UserClass(id: 'class001', name: 'Engineering');
 
       final json = userClass.toJson();
 

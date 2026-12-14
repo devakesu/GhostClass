@@ -80,26 +80,9 @@ class AcademicContextService extends Notifier<void> {
         currentYear: nextAcademic.year,
       );
 
-      await Future.wait([
-        storage.saveAcademicState(nextAcademic),
-        storage.saveSettings(updatedSettings),
-        if (updatedProfile != null) storage.saveUserProfile(updatedProfile),
-      ]);
-
-      authNotifier.updateState(
-        user.copyWith(
-          settings: updatedSettings,
-          profile: updatedProfile,
-          isSyncing: false,
-        ),
-      );
-
-      // Clear API caches BEFORE updating academic state so that when the
-      // dashboardProvider/trackingProvider builds are released (they are
-      // suspended waiting on academicProvider.future), they fetch from EzyGo
-      // with a clean cache and the correct semester already set server-side.
+      // Clear local EzyGo caches BEFORE syncing profile or releasing providers
+      // so subsequent fetches read the updated semester/year server-side.
       api.clearCaches();
-      ref.read(academicProvider.notifier).updateState(nextAcademic);
 
       if (!optimistic) {
         final token = await authNotifier.getFreshSupabaseToken();
@@ -108,6 +91,7 @@ class AcademicContextService extends Notifier<void> {
           return;
         }
 
+        var profileSynced = false;
         try {
           final response = await api.refreshProfile(
             token,
@@ -137,13 +121,51 @@ class AcademicContextService extends Notifier<void> {
             );
           }
 
-          final currentUser = ref.read(authProvider).value ?? user;
-          await ref
+          final syncedUser = await ref
               .read(profileHydrationServiceProvider.notifier)
               .applyProfileResponseData(
-                currentUser: currentUser.copyWith(isSyncing: false),
+                currentUser: user.copyWith(
+                  settings: updatedSettings,
+                  isSyncing: false,
+                ),
                 data: response.data as Map<String, dynamic>,
+                updateState: false,
+                invalidateProviders: false,
               );
+
+          // Re-assert the user's explicit semester/year while preserving the
+          // freshly synced classField (official cohort or Even/Odd placeholder)
+          // and server profile metadata.
+          final alignedSettings = syncedUser.settings.copyWith(
+            semester: nextAcademic.semester,
+            academicYear: nextAcademic.year,
+          );
+          final alignedProfile = syncedUser.profile?.copyWith(
+            currentSemester: nextAcademic.semester,
+            currentYear: nextAcademic.year,
+          );
+          final alignedUser = syncedUser.copyWith(
+            settings: alignedSettings,
+            profile: alignedProfile,
+            isSyncing: false,
+          );
+
+          await Future.wait([
+            storage.saveAcademicState(nextAcademic),
+            storage.saveSettings(alignedSettings),
+            if (alignedProfile != null) storage.saveUserProfile(alignedProfile),
+          ]);
+
+          final currentSession = ref
+              .read(supabaseClientProvider)
+              .auth
+              .currentSession;
+          final activeUser = ref.read(authProvider).value;
+          if (currentSession != null &&
+              activeUser?.supabaseUserId == user.supabaseUserId) {
+            authNotifier.updateState(alignedUser);
+          }
+          profileSynced = true;
         } on Object catch (profileErr) {
           AppLogger.e(
             'AcademicContextService: Profile refresh during academic update failed',
@@ -154,10 +176,33 @@ class AcademicContextService extends Notifier<void> {
           }
         }
 
-        // Re-assert persistence of chosen academic context and ensure the
-        // notifier reflects the user's explicit choice (profile refresh may
-        // have overwritten it with a server value).
-        await storage.saveAcademicState(nextAcademic);
+        if (!profileSynced) {
+          await Future.wait([
+            storage.saveAcademicState(nextAcademic),
+            storage.saveSettings(updatedSettings),
+            if (updatedProfile != null) storage.saveUserProfile(updatedProfile),
+          ]);
+
+          final currentSession = ref
+              .read(supabaseClientProvider)
+              .auth
+              .currentSession;
+          final activeUser = ref.read(authProvider).value;
+          if (currentSession != null &&
+              activeUser?.supabaseUserId == user.supabaseUserId) {
+            authNotifier.updateState(
+              user.copyWith(
+                settings: updatedSettings,
+                profile: updatedProfile,
+                isSyncing: false,
+              ),
+            );
+          }
+        }
+
+        // Update academic state AFTER authProvider holds the synced profile and
+        // classField so downstream providers rebuild once with matching
+        // academic period AND class context.
         ref.read(academicProvider.notifier).updateState(nextAcademic);
 
         // Invalidate all screen providers to reload data for the new context.
@@ -168,13 +213,28 @@ class AcademicContextService extends Notifier<void> {
             .read(profileHydrationServiceProvider.notifier)
             .invalidateAllScreenProviders();
       } else {
-        // In optimistic mode, the academic state and dashboard data have already been updated.
-        // Asynchronously refresh the profile in the background so that profile.classField and backend
-        // user metadata are synchronized without delaying user interaction.
+        await Future.wait([
+          storage.saveAcademicState(nextAcademic),
+          storage.saveSettings(updatedSettings),
+          if (updatedProfile != null) storage.saveUserProfile(updatedProfile),
+        ]);
+
+        authNotifier.updateState(
+          user.copyWith(
+            settings: updatedSettings,
+            profile: updatedProfile,
+            isSyncing: false,
+          ),
+        );
+
+        ref.read(academicProvider.notifier).updateState(nextAcademic);
+
+        // In optimistic mode, bypass the 5-second forced-refresh cooldown so
+        // profile.classField and backend users.class_id still synchronize.
         AppLogger.safeUnawait(
           ref
               .read(profileHydrationServiceProvider.notifier)
-              .refreshProfile(force: true)
+              .refreshProfile(force: true, bypassCooldown: true)
               .catchError((Object e, StackTrace st) {
                 AppLogger.e(
                   'AcademicContextService: Background profile refresh failed',
@@ -227,7 +287,7 @@ class AcademicContextService extends Notifier<void> {
 
       await ref
           .read(profileHydrationServiceProvider.notifier)
-          .refreshProfile(force: true);
+          .refreshProfile(force: true, bypassCooldown: true);
     } on Object catch (e) {
       AppLogger.e('AuthNotifier: Institution update failed', e);
       rethrow;

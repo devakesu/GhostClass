@@ -573,7 +573,7 @@ void main() {
       () async {
         final mockUser = createMockUser().copyWith(
           isSyncing: false,
-          profile: UserProfile(
+          profile: const UserProfile(
             classField: UserClass(id: 'class-abc-123', name: 'CSE-A'),
           ),
         );

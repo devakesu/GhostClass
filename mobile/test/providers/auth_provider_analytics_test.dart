@@ -243,6 +243,7 @@ void main() {
 
       final container = buildContainer();
       addTearDown(container.dispose);
+      await container.read(authProvider.future);
       final notifier = container.read(authProvider.notifier);
       currentSession = mockSession;
       when(() => mockApi.acceptTerms(any(), any())).thenAnswer(
@@ -454,6 +455,7 @@ void main() {
 
       final container = buildContainer();
       addTearDown(container.dispose);
+      await container.read(authProvider.future);
       final notifier = container.read(authProvider.notifier);
       currentSession = mockSession;
 
@@ -462,7 +464,7 @@ void main() {
           supabaseUserId: 'supabase-user',
           ezygoToken: EncryptedValue.fromPlaintext('ezygo-token'),
           settings: UserSettings.defaults(),
-          profile: UserProfile(
+          profile: const UserProfile(
             firstName: 'Before',
             classField: UserClass(id: 'class-1', name: 'Class A'),
           ),
@@ -533,6 +535,8 @@ void main() {
       expect(user, isNotNull);
       expect(user!.isSyncing, isFalse);
       expect(user.profile?.firstName, equals('Synced'));
+      expect(user.profile?.classField?.id, equals('class-2'));
+      expect(user.profile?.classField?.name, equals('Class B'));
     },
   );
 
@@ -543,6 +547,7 @@ void main() {
 
       final container = buildContainer();
       addTearDown(container.dispose);
+      await container.read(authProvider.future);
       final notifier = container.read(authProvider.notifier);
       currentSession = mockSession;
 

@@ -64,7 +64,7 @@ void main() {
         username: 'testuser',
         settings: UserSettings.defaults(),
         ezygoToken: EncryptedValue.fromPlaintext('testtoken'),
-        profile: UserProfile(
+        profile: const UserProfile(
           firstName: 'Test',
           classField: UserClass(id: 'class-456', name: 'Class 456'),
         ),

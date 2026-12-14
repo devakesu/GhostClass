@@ -26,7 +26,9 @@ class _HeaderSectionState extends ConsumerState<HeaderSection> {
   Widget build(BuildContext context) {
     final profile = ref.watch(authProvider).value?.profile;
     final isUpdating =
-        ref.watch(academicProvider).isLoading || _academicPeriodChangeLocked;
+        ref.watch(academicProvider).isLoading ||
+        ref.watch(academicPeriodSwitchingProvider) ||
+        _academicPeriodChangeLocked;
 
     final currentPeriod = _AcademicPeriod(
       semester: widget.data.selectedSemester,

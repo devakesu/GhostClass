@@ -842,7 +842,8 @@ class DashboardNotifier extends AsyncNotifier<DashboardData> {
             ref.invalidate(notificationsProvider);
           },
           logLabel: 'DashboardNotifier',
-          refreshProfile: () => authNotifier.refreshProfile(force: true),
+          refreshProfile: () =>
+              authNotifier.refreshProfile(force: true, bypassCooldown: true),
           syncCron: () async {
             final supabaseToken =
                 supabaseClient.auth.currentSession?.accessToken;

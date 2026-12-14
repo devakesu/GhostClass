@@ -97,6 +97,22 @@ class AcademicState {
   }
 }
 
+final academicPeriodSwitchingProvider =
+    NotifierProvider<AcademicPeriodSwitchingNotifier, bool>(
+      AcademicPeriodSwitchingNotifier.new,
+    );
+
+class AcademicPeriodSwitchingNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  bool get isSwitching => state;
+
+  set isSwitching(bool value) {
+    state = value;
+  }
+}
+
 final academicProvider =
     AsyncNotifierProvider<AcademicNotifier, AcademicState?>(
       AcademicNotifier.new,
@@ -241,23 +257,25 @@ class AcademicNotifier extends AsyncNotifier<AcademicState?> {
 
   Future<void> setAcademicPeriod(String semester, String year) async {
     final nextAcademic = AcademicState.canonical(semester, year);
+    final switchingNotifier = ref.read(academicPeriodSwitchingProvider.notifier)
+      ..isSwitching = true;
 
-    // updateAcademicContext(optimistic: true) handles the full flow:
-    //   1. Update EzyGo server settings (semester / year sequentially)
-    //   2. Persist updated academic state and settings in secure storage
-    //   3. api.clearCaches() — so pending fetches see a clean slate
-    //   4. updateState(nextAcademic) — sets academic state AFTER EzyGo is updated.
+    // Synchronize EzyGo settings AND backend profile/class assignment
+    // (optimistic: false) BEFORE releasing the new academic period to the UI.
+    // This guarantees users.class_id and profile.classField (including the
+    // Even/Odd placeholder class when EzyGo returns empty courses) are updated
+    // before any course/instructor queries or mutations can run.
     try {
       await ref
           .read(authProvider.notifier)
-          .updateAcademicContext(
-            nextAcademic.semester,
-            nextAcademic.year,
-            optimistic: true,
-          );
+          .updateAcademicContext(nextAcademic.semester, nextAcademic.year);
     } on Object catch (e, st) {
       AppLogger.e('AcademicNotifier: updateAcademicContext failed', e, st);
       rethrow;
+    } finally {
+      if (ref.mounted) {
+        switchingNotifier.isSwitching = false;
+      }
     }
   }
 

@@ -63,6 +63,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final user = ref.watch(authProvider).value;
     final isSyncing = user?.isSyncing ?? false;
     final academicAsync = ref.watch(academicProvider);
+    final isSwitchingAcademicPeriod = ref.watch(
+      academicPeriodSwitchingProvider,
+    );
 
     if (isSyncing) {
       _hasSeenSyncing = true;
@@ -141,7 +144,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: _DashboardContent(data: data),
+      body: Stack(
+        children: [
+          _DashboardContent(data: data),
+          if (isSwitchingAcademicPeriod)
+            Positioned.fill(
+              child: AbsorbPointer(
+                child: ColoredBox(
+                  color: Theme.of(context).scaffoldBackgroundColor,
+                  child: const LoadingOverlay(
+                    isFullScreen: false,
+                    showLogo: false,
+                    message: 'Switching academic period...',
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

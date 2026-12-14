@@ -27,6 +27,7 @@ final profileHydrationServiceProvider =
 
 class ProfileHydrationService extends Notifier<void> {
   Future<void>? _refreshProfileInFlight;
+  bool _refreshProfileInFlightIsForced = false;
   Future<AuthenticatedUser>? _profileRefreshInFlight;
   bool _profileRefreshInFlightIsForced = false;
   int _profileRefreshGeneration = 0;
@@ -40,27 +41,57 @@ class ProfileHydrationService extends Notifier<void> {
   void reset() {
     _profileRefreshGeneration++;
     _refreshProfileInFlight = null;
+    _refreshProfileInFlightIsForced = false;
     _profileRefreshInFlight = null;
     _profileRefreshInFlightIsForced = false;
     _lastRefresh = null;
   }
 
-  Future<void> refreshProfile({bool force = false}) async {
+  Future<void> refreshProfile({
+    bool force = false,
+    bool bypassCooldown = false,
+  }) async {
     final inFlight = _refreshProfileInFlight;
-    if (inFlight != null) return await inFlight;
+    if (inFlight != null) {
+      if (!force || (_refreshProfileInFlightIsForced && !bypassCooldown)) {
+        return await inFlight;
+      }
+      final chained = inFlight.then(
+        (_) => _refreshProfileInternal(
+          force: true,
+          bypassCooldown: bypassCooldown,
+        ),
+      );
+      _refreshProfileInFlight = chained;
+      _refreshProfileInFlightIsForced = true;
+      return await chained.whenComplete(() {
+        if (identical(_refreshProfileInFlight, chained)) {
+          _refreshProfileInFlight = null;
+          _refreshProfileInFlightIsForced = false;
+        }
+      });
+    }
 
-    final future = _refreshProfileInternal(force: force);
+    final future = _refreshProfileInternal(
+      force: force,
+      bypassCooldown: bypassCooldown,
+    );
     _refreshProfileInFlight = future;
+    _refreshProfileInFlightIsForced = force;
     return await future.whenComplete(() {
       if (identical(_refreshProfileInFlight, future)) {
         _refreshProfileInFlight = null;
+        _refreshProfileInFlightIsForced = false;
       }
     });
   }
 
   Future<void> syncProfile() => refreshProfile(force: true);
 
-  Future<void> _refreshProfileInternal({bool force = false}) async {
+  Future<void> _refreshProfileInternal({
+    bool force = false,
+    bool bypassCooldown = false,
+  }) async {
     final authNotifier = ref.read(authProvider.notifier);
     final currentUser = ref.read(authProvider).value;
     if (currentUser == null) return;
@@ -72,6 +103,7 @@ class ProfileHydrationService extends Notifier<void> {
     }
 
     if (force &&
+        !bypassCooldown &&
         _lastRefresh != null &&
         DateTime.now().difference(_lastRefresh!) < const Duration(seconds: 5)) {
       return;
@@ -414,19 +446,15 @@ class ProfileHydrationService extends Notifier<void> {
       );
     }
 
+    if (refreshGeneration != _profileRefreshGeneration) {
+      return user;
+    }
+
     final updatedUser = await applyProfileResponseData(
       currentUser: user,
       data: response.data as Map<String, dynamic>,
-      updateState: false,
+      updateState: updateState,
     );
-
-    if (updateState && refreshGeneration == _profileRefreshGeneration) {
-      final currentState = ref.read(authProvider).value;
-      if (currentState == null ||
-          currentState.supabaseUserId == user.supabaseUserId) {
-        authNotifier.updateState(updatedUser);
-      }
-    }
 
     return updatedUser;
   }
@@ -494,6 +522,7 @@ class ProfileHydrationService extends Notifier<void> {
     required AuthenticatedUser currentUser,
     required Map<String, dynamic> data,
     bool updateState = true,
+    bool invalidateProviders = true,
   }) async {
     final authNotifier = ref.read(authProvider.notifier);
     final storage = ref.read(secureStorageProvider);
@@ -502,7 +531,16 @@ class ProfileHydrationService extends Notifier<void> {
         ? UserSettings.fromJson(rawSettings)
         : currentUser.settings;
 
-    final settings = baseSettings;
+    final settings = baseSettings.copyWith(
+      semester:
+          baseSettings.semester ??
+          (data['current_semester'] as String?) ??
+          currentUser.settings.semester,
+      academicYear:
+          baseSettings.academicYear ??
+          (data['current_year'] as String?) ??
+          currentUser.settings.academicYear,
+    );
 
     final rawProfile = data.containsKey('profile')
         ? Map<String, dynamic>.from(data['profile'] as Map<dynamic, dynamic>)
@@ -673,25 +711,38 @@ class ProfileHydrationService extends Notifier<void> {
       if (classChanged) {
         await storage.clearAllCachedData();
       }
+    }
 
-      if (nextAcademic != null) {
-        await storage.saveAcademicState(nextAcademic);
-        ref.read(academicProvider.notifier).updateState(nextAcademic);
-      }
-
-      ref.invalidate(academicProvider);
-      invalidateAllScreenProviders();
-    } else {
-      if (nextAcademic != null) {
-        try {
-          ref.read(academicProvider.notifier).updateState(nextAcademic);
-        } on Object catch (e) {
-          AppLogger.d('AuthNotifier: Direct academic set skipped: $e');
-        }
+    // Update authProvider state BEFORE invalidating academic/screen providers
+    // so rebuilding providers immediately read the new profile & classField.
+    if (updateState) {
+      final currentState = ref.read(authProvider).value;
+      if (currentState == null ||
+          currentState.supabaseUserId == currentUser.supabaseUserId) {
+        authNotifier.updateState(mergedUser);
       }
     }
 
-    if (updateState) authNotifier.updateState(mergedUser);
+    if (academicChanged || classChanged) {
+      if (nextAcademic != null) {
+        await storage.saveAcademicState(nextAcademic);
+        if (invalidateProviders) {
+          ref.read(academicProvider.notifier).updateState(nextAcademic);
+        }
+      }
+
+      if (invalidateProviders) {
+        ref.invalidate(academicProvider);
+        invalidateAllScreenProviders();
+      }
+    } else if (invalidateProviders && nextAcademic != null) {
+      try {
+        ref.read(academicProvider.notifier).updateState(nextAcademic);
+      } on Object catch (e) {
+        AppLogger.d('AuthNotifier: Direct academic set skipped: $e');
+      }
+    }
+
     _lastRefresh = DateTime.now();
     return mergedUser;
   }

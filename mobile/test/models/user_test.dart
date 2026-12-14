@@ -31,7 +31,7 @@ void main() {
     );
 
     test('UserProfile copyWith, equals, and hashCode work', () {
-      final p1 = UserProfile(
+      const p1 = UserProfile(
         firstName: 'John',
         lastName: 'Doe',
         classField: UserClass(id: 'c1', name: 'CS'),
@@ -141,7 +141,7 @@ void main() {
     });
 
     test('UserClass fromJson applies defaults', () {
-      final classInfo = UserClass.fromJson({});
+      final classInfo = UserClass.fromJson(const {});
 
       expect(classInfo.id, '');
       expect(classInfo.name, 'Unknown Class');
