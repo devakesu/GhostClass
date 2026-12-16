@@ -185,7 +185,7 @@ class LeaveNotifier extends AsyncNotifier<LeaveState> {
     final hasSem = subSem != null && subSem.isNotEmpty;
     final hasYear = subYear != null && subYear.isNotEmpty;
 
-    final windowStart = academic.startDate.subtract(const Duration(days: 30));
+    final windowStart = academic.startDate;
     final windowEnd = academic.endDate.add(const Duration(days: 30));
 
     if (hasSem || hasYear) {
@@ -198,7 +198,7 @@ class LeaveNotifier extends AsyncNotifier<LeaveState> {
       if (!hasYear) {
         final created = DateTime.tryParse(l.createdAt);
         if (created != null) {
-          if (!created.isAfter(windowStart) || !created.isBefore(windowEnd)) {
+          if (created.isBefore(windowStart) || created.isAfter(windowEnd)) {
             return false;
           }
         }
@@ -209,7 +209,7 @@ class LeaveNotifier extends AsyncNotifier<LeaveState> {
     // Fallback: Check leave's createdAt against academic window
     final created = DateTime.tryParse(l.createdAt);
     if (created != null) {
-      return created.isAfter(windowStart) && created.isBefore(windowEnd);
+      return !created.isBefore(windowStart) && !created.isAfter(windowEnd);
     }
 
     return true;

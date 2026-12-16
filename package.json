@@ -52,6 +52,7 @@
     "@tootallnate/once": "^3.0.1",
     "postcss": "^8.5.14",
     "sharp": "^0.35.0",
+    "semver": "7.8.6",
     "uuid": "^14.0.2",
     "browserslist": "4.28.9",
     "zod": "^4.6.7",

@@ -34,6 +34,7 @@ import {
   isDutyLeaveConstraintError,
 } from "@/lib/error-handling";
 import { logger } from "@/lib/logger";
+import { getAcademicDateRange } from "@/lib/logic/academic";
 import { createClient } from "@/lib/supabase/client";
 import {
   cn,
@@ -141,37 +142,6 @@ function computeSortedCourses(
     if (!disabledA && disabledB) return -1;
     return a.name.localeCompare(b.name);
   });
-}
-
-function computeSemesterBounds(
-  selectedSemester?: "odd" | "even",
-  selectedYear?: string,
-) {
-  if (!selectedYear || !selectedSemester) {
-    return { min: undefined, max: undefined };
-  }
-
-  try {
-    const startYear = parseInt(selectedYear.split("-")[0], 10);
-    if (isNaN(startYear)) throw new Error("Invalid year format");
-
-    const endYear = startYear + 1;
-
-    if (selectedSemester === "odd") {
-      return {
-        min: new Date(startYear, 6, 1),
-        max: new Date(startYear, 11, 31),
-      };
-    } else {
-      return {
-        min: new Date(endYear, 0, 1),
-        max: new Date(endYear, 5, 30),
-      };
-    }
-  } catch (e) {
-    logger.warn("Invalid semester bounds:", e);
-    return { min: undefined, max: undefined };
-  }
 }
 
 function resolveSlotSessionName(
@@ -414,7 +384,12 @@ export function AddAttendanceDialog({
 
   // 1. CALCULATE SEMESTER BOUNDS
   const semesterBounds = useMemo(() => {
-    return computeSemesterBounds(selectedSemester, selectedYear);
+    return (
+      getAcademicDateRange(selectedSemester, selectedYear) ?? {
+        min: undefined,
+        max: undefined,
+      }
+    );
   }, [selectedSemester, selectedYear]);
 
   // 2. VALIDATE AND RESET ON OPEN
@@ -427,8 +402,13 @@ export function AddAttendanceDialog({
             setDate(semesterBounds.min);
             setCurrentMonth(semesterBounds.min);
           } else if (isAfter(date, semesterBounds.max)) {
-            setDate(semesterBounds.max);
-            setCurrentMonth(semesterBounds.max);
+            const clampedMax = new Date(
+              semesterBounds.max.getFullYear(),
+              semesterBounds.max.getMonth(),
+              semesterBounds.max.getDate(),
+            );
+            setDate(clampedMax);
+            setCurrentMonth(clampedMax);
           } else {
             setCurrentMonth(date);
           }

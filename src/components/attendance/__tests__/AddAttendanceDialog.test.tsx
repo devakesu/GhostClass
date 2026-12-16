@@ -453,4 +453,50 @@ describe("AddAttendanceDialog", () => {
       }
     });
   });
+
+  describe("relaxed semester date bounds", () => {
+    it("allows December dates when Even semester is selected", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2025, 11, 16, 10, 0, 0));
+
+      try {
+        render(
+          <AddAttendanceDialog
+            {...defaultProps}
+            selectedSemester="even"
+            selectedYear="2025-26"
+          />,
+        );
+
+        const decBtn = await screen.findByRole("button", {
+          name: /^December 16, 2025/i,
+        });
+        expect(decBtn).not.toBeDisabled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("allows May dates when Odd semester is selected", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2025, 4, 15, 10, 0, 0));
+
+      try {
+        render(
+          <AddAttendanceDialog
+            {...defaultProps}
+            selectedSemester="odd"
+            selectedYear="2025-26"
+          />,
+        );
+
+        const mayBtn = await screen.findByRole("button", {
+          name: /^May 15, 2025/i,
+        });
+        expect(mayBtn).not.toBeDisabled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });

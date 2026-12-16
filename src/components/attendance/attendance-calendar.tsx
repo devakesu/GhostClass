@@ -39,6 +39,7 @@ import {
   getDutyLeaveErrorMessage,
   isDutyLeaveConstraintError,
 } from "@/lib/error-handling";
+import { getAcademicDateRange } from "@/lib/logic/academic";
 import { isLegacyRemark } from "@/lib/logic/attendance-reconciliation";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -123,41 +124,6 @@ const monthNames = [
 ];
 
 // --- MODULE LEVEL PURE FUNCTIONS FOR COMPLEXITY REDUCTION ---
-
-function computeAcademicRange(
-  semester?: "even" | "odd" | null,
-  year?: string | null,
-) {
-  if (!semester || !year) {
-    return null;
-  }
-  try {
-    const parts = year.split("-");
-    if (parts.length !== 2) {
-      return null;
-    }
-    const startYear = parseInt(parts[0], 10);
-    const endYearShort = parseInt(parts[1], 10);
-    const endYear =
-      startYear >= 2000
-        ? Math.floor(startYear / 100) * 100 + endYearShort
-        : 2000 + endYearShort;
-
-    if (semester === "odd") {
-      return {
-        min: new Date(startYear, 6, 1),
-        max: new Date(startYear, 11, 31, 23, 59, 59),
-      };
-    } else {
-      return {
-        min: new Date(endYear, 0, 1),
-        max: new Date(endYear, 5, 30, 23, 59, 59),
-      };
-    }
-  } catch {
-    return null;
-  }
-}
 
 function normalizeTrackerRecords(
   trackingData: unknown[] | undefined,
@@ -949,7 +915,7 @@ export function AttendanceCalendar({
     useTrackingData(profile);
 
   const academicRange = useMemo(() => {
-    return computeAcademicRange(semester, year);
+    return getAcademicDateRange(semester, year);
   }, [semester, year]);
 
   const normalizedTrackingData = useMemo(() => {
@@ -1247,7 +1213,18 @@ export function AttendanceCalendar({
     if (newYear >= 2018) {
       setCurrentDate((prev) => {
         if (prev.month === null || prev.year === null) return prev;
-        return { ...prev, year: newYear };
+        let nextMonth = prev.month;
+        if (academicRange) {
+          if (new Date(newYear, nextMonth, 1) > academicRange.max) {
+            nextMonth = academicRange.max.getMonth();
+          } else if (
+            new Date(newYear, nextMonth, getDaysInMonth(newYear, nextMonth)) <
+            academicRange.min
+          ) {
+            nextMonth = academicRange.min.getMonth();
+          }
+        }
+        return { year: newYear, month: nextMonth };
       });
     }
   };

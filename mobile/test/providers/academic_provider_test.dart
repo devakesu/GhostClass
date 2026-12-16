@@ -45,17 +45,23 @@ void main() {
 
     test('derives semester date ranges for odd, even, and unknown labels', () {
       const odd = AcademicState(semester: 'Odd', year: '2025-2026');
+      const oddNum = AcademicState(semester: '1', year: '25-26');
       const even = AcademicState(semester: 'Even', year: '2025-2026');
+      const evenNum = AcademicState(semester: '2', year: '25-26');
       const spring = AcademicState(semester: 'Spring', year: '2025-2026');
       const unknown = AcademicState(semester: 'Winter', year: '2025-2026');
 
-      expect(odd.startDate, DateTime(2025, 7));
+      expect(odd.startDate, DateTime(2025, 5));
       expect(odd.endDate, DateTime(2025, 12, 31, 23, 59, 59));
-      expect(even.startDate, DateTime(2026));
+      expect(oddNum.startDate, DateTime(2025, 5));
+      expect(oddNum.endDate, DateTime(2025, 12, 31, 23, 59, 59));
+      expect(even.startDate, DateTime(2025, 12));
       expect(even.endDate, DateTime(2026, 6, 30, 23, 59, 59));
-      expect(spring.startDate, DateTime(2026));
+      expect(evenNum.startDate, DateTime(2025, 12));
+      expect(evenNum.endDate, DateTime(2026, 6, 30, 23, 59, 59));
+      expect(spring.startDate, DateTime(2025, 12));
       expect(spring.endDate, DateTime(2026, 6, 30, 23, 59, 59));
-      expect(unknown.startDate, DateTime(2026));
+      expect(unknown.startDate, DateTime(2025, 12));
       expect(unknown.endDate, DateTime(2026, 6, 30, 23, 59, 59));
     });
   });

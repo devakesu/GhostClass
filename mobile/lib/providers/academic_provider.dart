@@ -53,28 +53,30 @@ class AcademicState {
 
   DateTime get startDate {
     final parsed = _parseAcademicYear(year);
+    final canonical = canonicalSemesterValue;
     final semLower = semester.toLowerCase();
-    if (semLower.contains('odd')) {
-      return DateTime(parsed.$1, 7);
+    if (canonical == 'odd') {
+      return DateTime(parsed.$1, 5);
     }
-    if (semLower.contains('even') || semLower.contains('spring')) {
-      return DateTime(parsed.$2);
+    if (canonical == 'even' || semLower.contains('spring')) {
+      return DateTime(parsed.$1, 12);
     }
     // Unrecognised semester name — default to even-semester dates and warn.
     AppLogger.e(
       'AcademicState.startDate: Unrecognised semester "$semester" for year "$year". '
-      'Defaulting to even-semester start (Jan 1). Consider mapping this name.',
+      'Defaulting to even-semester start (Dec 1). Consider mapping this name.',
     );
-    return DateTime(parsed.$2);
+    return DateTime(parsed.$1, 12);
   }
 
   DateTime get endDate {
     final parsed = _parseAcademicYear(year);
+    final canonical = canonicalSemesterValue;
     final semLower = semester.toLowerCase();
-    if (semLower.contains('odd')) {
+    if (canonical == 'odd') {
       return DateTime(parsed.$1, 12, 31, 23, 59, 59);
     }
-    if (semLower.contains('even') || semLower.contains('spring')) {
+    if (canonical == 'even' || semLower.contains('spring')) {
       return DateTime(parsed.$2, 6, 30, 23, 59, 59);
     }
     // Unrecognised semester name — default to even-semester dates and warn.

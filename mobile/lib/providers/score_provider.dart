@@ -436,7 +436,7 @@ class ScoreNotifier extends AsyncNotifier<ScoreState> {
   bool _matchesAcademic(Exam exam, AcademicState? academic) {
     if (academic == null) return true;
 
-    final windowStart = academic.startDate.subtract(const Duration(days: 30));
+    final windowStart = academic.startDate;
     final windowEnd = academic.endDate.add(const Duration(days: 30));
 
     // If courses exist on the exam, check their academic metadata
@@ -463,8 +463,8 @@ class ScoreNotifier extends AsyncNotifier<ScoreState> {
             if (yearsDiffer(year, academic.year)) return false;
           } else if (exam.date != null) {
             // If year is omitted on course, verify date falls within semester window
-            if (!exam.date!.isAfter(windowStart) ||
-                !exam.date!.isBefore(windowEnd)) {
+            if (exam.date!.isBefore(windowStart) ||
+                exam.date!.isAfter(windowEnd)) {
               return false;
             }
           }
@@ -476,7 +476,8 @@ class ScoreNotifier extends AsyncNotifier<ScoreState> {
 
     // Fallback: If no course has explicit semester/year metadata, use exam date
     if (exam.date != null) {
-      return exam.date!.isAfter(windowStart) && exam.date!.isBefore(windowEnd);
+      return !exam.date!.isBefore(windowStart) &&
+          !exam.date!.isAfter(windowEnd);
     }
 
     return false;
