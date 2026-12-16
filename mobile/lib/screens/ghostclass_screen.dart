@@ -96,39 +96,13 @@ class GhostClassScreen extends ConsumerWidget {
                       showToggle: true,
                       toggleValue: user.settings.bunkCalculatorEnabled,
                       isDisabled: user.isUpdatingSettings,
-                      onToggle: (val) async {
-                        try {
-                          await ref
-                              .read(authProvider.notifier)
-                              .updateSettings(bunkEnabled: val);
-                        } on Object catch (_) {
-                          if (context.mounted) {
-                            ServiceToast.show(
-                              context,
-                              'Failed to update settings',
-                              isError: true,
-                            );
-                          }
-                        }
-                      },
-                      onTap: () async {
-                        try {
-                          await ref
-                              .read(authProvider.notifier)
-                              .updateSettings(
-                                bunkEnabled:
-                                    !user.settings.bunkCalculatorEnabled,
-                              );
-                        } on Object catch (_) {
-                          if (context.mounted) {
-                            ServiceToast.show(
-                              context,
-                              'Failed to update settings',
-                              isError: true,
-                            );
-                          }
-                        }
-                      },
+                      onToggle: (val) =>
+                          _toggleBunkCalculator(context, ref, val),
+                      onTap: () => _toggleBunkCalculator(
+                        context,
+                        ref,
+                        !user.settings.bunkCalculatorEnabled,
+                      ),
                     ),
                     // Theme Switcher
                     GhostClassSettingsCard(
@@ -297,6 +271,28 @@ class GhostClassScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _toggleBunkCalculator(
+    BuildContext context,
+    WidgetRef ref,
+    bool enabled,
+  ) async {
+    try {
+      await ref
+          .read(authProvider.notifier)
+          .updateSettings(bunkEnabled: enabled);
+      if (context.mounted) {
+        ServiceToast.show(
+          context,
+          enabled ? 'Bunk calculator enabled' : 'Bunk calculator disabled',
+        );
+      }
+    } on Object catch (_) {
+      if (context.mounted) {
+        ServiceToast.show(context, 'Failed to update settings', isError: true);
+      }
+    }
   }
 
   Future<void> _handleLogout(BuildContext context, WidgetRef ref) async {

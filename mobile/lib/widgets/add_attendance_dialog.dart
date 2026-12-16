@@ -417,11 +417,16 @@ class _AddAttendanceDialogState extends ConsumerState<AddAttendanceDialog> {
     return InkWell(
       onTap: () async {
         final academic = ref.read(academicProvider).value;
+        final firstDate = academic?.startDate ?? DateTime(2020);
+        final lastDate = academic?.endDate ?? DateTime(2030);
+        final initialDate = _selectedDate.isBefore(firstDate)
+            ? firstDate
+            : (_selectedDate.isAfter(lastDate) ? lastDate : _selectedDate);
         final picked = await showDatePicker(
           context: context,
-          initialDate: _selectedDate,
-          firstDate: academic?.startDate ?? DateTime(2020),
-          lastDate: academic?.endDate ?? DateTime(2030),
+          initialDate: initialDate,
+          firstDate: firstDate,
+          lastDate: lastDate,
         );
         if (picked != null) {
           setState(() => _selectedDate = picked);

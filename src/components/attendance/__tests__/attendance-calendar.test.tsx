@@ -210,4 +210,84 @@ describe("AttendanceCalendar", () => {
 
     expect(await screen.findByText("GAMAT301")).toBeInTheDocument();
   });
+
+  it("allows December dates during Even semester", async () => {
+    const attendanceData = {
+      courses: {
+        "96661": {
+          id: 96661,
+          code: "GAMAT401",
+          name: "Discrete Mathematics",
+        },
+      },
+      sessions: {
+        "1": { name: "1st Hour" },
+      },
+      attendanceTypes: {},
+      studentAttendanceData: {
+        "20251216": {
+          "1": {
+            course: "96661",
+            session: "1",
+            attendance: 110,
+          },
+        },
+      },
+      attendanceDatesArray: {},
+    } as any;
+
+    renderWithProviders(
+      <AttendanceCalendar
+        attendanceData={attendanceData}
+        semester="even"
+        year="2025-26"
+      />,
+    );
+
+    const decBtn = await screen.findByRole("button", {
+      name: /December 16, 2025/i,
+    });
+    expect(decBtn).not.toBeDisabled();
+    expect(await screen.findByText("GAMAT401")).toBeInTheDocument();
+  });
+
+  it("allows May dates during Odd semester", async () => {
+    const attendanceData = {
+      courses: {
+        "96662": {
+          id: 96662,
+          code: "GAMAT302",
+          name: "Early Odd Course",
+        },
+      },
+      sessions: {
+        "1": { name: "1st Hour" },
+      },
+      attendanceTypes: {},
+      studentAttendanceData: {
+        "20250515": {
+          "1": {
+            course: "96662",
+            session: "1",
+            attendance: 110,
+          },
+        },
+      },
+      attendanceDatesArray: {},
+    } as any;
+
+    renderWithProviders(
+      <AttendanceCalendar
+        attendanceData={attendanceData}
+        semester="odd"
+        year="2025-26"
+      />,
+    );
+
+    const mayBtn = await screen.findByRole("button", {
+      name: /May 15, 2025/i,
+    });
+    expect(mayBtn).not.toBeDisabled();
+    expect(await screen.findByText("GAMAT302")).toBeInTheDocument();
+  });
 });

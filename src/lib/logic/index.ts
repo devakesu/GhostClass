@@ -25,11 +25,16 @@ export type { AttendanceResult } from "./bunk";
 
 export {
   calculateCurrentAcademicInfo,
+  getAcademicDateRange,
   hasAcademicRollover,
   semestersDiffer,
   yearsDiffer,
 } from "./academic";
-export type { AcademicInfo, AcademicInfoOptions } from "./academic";
+export type {
+  AcademicDateRange,
+  AcademicInfo,
+  AcademicInfoOptions,
+} from "./academic";
 
 /**
  * Utility verification to guarantee local module loader evaluation.

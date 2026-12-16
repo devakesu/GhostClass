@@ -915,6 +915,83 @@ describe("UserSettingsProvider", () => {
       }
     });
 
+    it("preserves bunk_calculator_enabled=true in onSuccess when query cache was empty", async () => {
+      const userId = "u-onsuccess-empty";
+      render(<WrappedConsumer />);
+      await act(async () => {
+        authStateCallback?.("SIGNED_IN", { user: { id: userId } });
+      });
+
+      const calls = vi.mocked(useMutation).mock.calls;
+      const mutationCall = calls[calls.length - 1];
+      const onSuccess = (
+        mutationCall?.[0] as {
+          onSuccess?: (data: unknown, vars: Record<string, unknown>) => void;
+        }
+      )?.onSuccess;
+
+      expect(onSuccess).toBeDefined();
+      onSuccess?.(undefined, { target_percentage: 85 });
+
+      expect(mockSetQueryData).toHaveBeenCalledWith(
+        ["userSettings", userId],
+        expect.any(Function),
+      );
+      const updater = mockSetQueryData.mock.calls.at(-1)?.[1] as (
+        old: unknown,
+      ) => Record<string, unknown>;
+      expect(updater(undefined)).toEqual({
+        bunk_calculator_enabled: true,
+        target_percentage: 85,
+        disabled_courses: {},
+      });
+    });
+
+    it("defaults bunk_calculator_enabled to true when showBunkCalc is missing or corrupted", async () => {
+      const userId = "u-corrupted-bunk";
+      window.localStorage.setItem(`showBunkCalc_${userId}`, "undefined");
+      window.localStorage.setItem(`targetPercentage_${userId}`, "80");
+
+      render(<WrappedConsumer />);
+      await act(async () => {
+        authStateCallback?.("INITIAL_SESSION", { user: { id: userId } });
+      });
+
+      expect(vi.mocked(useQuery)).toHaveBeenCalledWith(
+        expect.objectContaining({
+          placeholderData: {
+            bunk_calculator_enabled: true,
+            target_percentage: 80,
+            disabled_courses: {},
+          },
+        }),
+      );
+    });
+
+    it("skips localStorage sync while query is still serving placeholderData", async () => {
+      const userId = "u-placeholder-skip";
+      vi.mocked(useQuery).mockReturnValue({
+        data: {
+          bunk_calculator_enabled: false,
+          target_percentage: 80,
+          disabled_courses: {},
+        },
+        isLoading: false,
+        isFetching: true,
+        isPlaceholderData: true,
+      } as unknown as ReturnType<typeof useQuery>);
+
+      render(<WrappedConsumer />);
+      await act(async () => {
+        authStateCallback?.("INITIAL_SESSION", { user: { id: userId } });
+      });
+
+      expect(window.localStorage.setItem).not.toHaveBeenCalledWith(
+        `showBunkCalc_${userId}`,
+        expect.anything(),
+      );
+    });
+
     it("exercises retry logic branches", () => {
       render(<WrappedConsumer />);
       const queryCall = vi.mocked(useQuery).mock.calls[0];

@@ -570,12 +570,12 @@ async function loadBunkCalcSetting(
     if (userId) {
       const scopedKey = `showBunkCalc_${userId}`;
       const scopedValue = localStorage.getItem(scopedKey);
-      if (scopedValue !== null) {
+      if (scopedValue === "true" || scopedValue === "false") {
         return scopedValue === "true";
       }
     } else {
       const legacyValue = localStorage.getItem("showBunkCalc");
-      if (legacyValue !== null) {
+      if (legacyValue === "true" || legacyValue === "false") {
         return legacyValue === "true";
       }
     }

@@ -8,6 +8,81 @@ export interface AcademicInfoOptions {
   semester?: string | null;
 }
 
+export interface AcademicDateRange {
+  min: Date;
+  max: Date;
+}
+
+function parseAcademicYearRange(
+  year: string,
+): { startYear: number; endYear: number } | null {
+  const parts = year.trim().replace(/\//g, "-").split("-");
+  if (parts.length < 1 || parts.length > 2) return null;
+
+  const rawStart = parts[0]?.trim() ?? "";
+  if (!/^\d{2,4}$/.test(rawStart)) return null;
+
+  let startYear = Number.parseInt(rawStart, 10);
+  if (rawStart.length <= 2) {
+    startYear += 2000;
+  }
+
+  let endYear: number;
+  if (parts.length === 2) {
+    const rawEnd = parts[1]?.trim() ?? "";
+    if (!/^\d{1,4}$/.test(rawEnd)) return null;
+    if (rawEnd.length <= 2) {
+      endYear = Math.floor(startYear / 100) * 100 + Number.parseInt(rawEnd, 10);
+    } else {
+      endYear = Number.parseInt(rawEnd, 10);
+    }
+  } else {
+    endYear = startYear + 1;
+  }
+
+  if (Number.isNaN(startYear) || Number.isNaN(endYear)) {
+    return null;
+  }
+
+  return { startYear, endYear };
+}
+
+/**
+ * Computes relaxed semester date bounds allowing cross-term overlap months:
+ * - Odd  (startYear-endYear): May 1 (startYear) – Dec 31 (startYear)
+ * - Even (startYear-endYear): Dec 1 (startYear) – Jun 30 (endYear)
+ */
+export function getAcademicDateRange(
+  semester?: string | null,
+  year?: string | null,
+): AcademicDateRange | null {
+  if (!semester || !year) return null;
+
+  const parsed = parseAcademicYearRange(year);
+  if (!parsed) return null;
+
+  const semLower = semester.trim().toLowerCase();
+  if (semLower.includes("odd") || semLower === "1") {
+    return {
+      min: new Date(parsed.startYear, 4, 1),
+      max: new Date(parsed.startYear, 11, 31, 23, 59, 59, 999),
+    };
+  }
+
+  if (
+    semLower.includes("even") ||
+    semLower.includes("spring") ||
+    semLower === "2"
+  ) {
+    return {
+      min: new Date(parsed.startYear, 11, 1),
+      max: new Date(parsed.endYear, 5, 30, 23, 59, 59, 999),
+    };
+  }
+
+  return null;
+}
+
 export function calculateCurrentAcademicInfo(
   metadata?: AcademicInfoOptions,
 ): AcademicInfo {

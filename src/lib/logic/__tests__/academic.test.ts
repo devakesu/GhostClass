@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { calculateCurrentAcademicInfo } from "../academic";
+import {
+  calculateCurrentAcademicInfo,
+  getAcademicDateRange,
+} from "../academic";
 
 describe("calculateCurrentAcademicInfo", () => {
   beforeEach(() => {
@@ -94,5 +97,48 @@ describe("calculateCurrentAcademicInfo", () => {
       calculateCurrentAcademicInfo({ year: "2024-25", semester: "random" })
         .current_semester,
     ).toBeDefined(); // Fallback
+  });
+});
+
+describe("getAcademicDateRange", () => {
+  it("allows May through December for Odd semester", () => {
+    const range = getAcademicDateRange("odd", "2025-26");
+    expect(range).not.toBeNull();
+    expect(range!.min).toEqual(new Date(2025, 4, 1));
+    expect(range!.max).toEqual(new Date(2025, 11, 31, 23, 59, 59, 999));
+
+    const mayDate = new Date(2025, 4, 15);
+    const decDate = new Date(2025, 11, 16);
+    expect(mayDate >= range!.min && mayDate <= range!.max).toBe(true);
+    expect(decDate >= range!.min && decDate <= range!.max).toBe(true);
+  });
+
+  it("allows December through June for Even semester", () => {
+    const range = getAcademicDateRange("even", "2025-26");
+    expect(range).not.toBeNull();
+    expect(range!.min).toEqual(new Date(2025, 11, 1));
+    expect(range!.max).toEqual(new Date(2026, 5, 30, 23, 59, 59, 999));
+
+    const decDate = new Date(2025, 11, 16);
+    const mayDate = new Date(2026, 4, 15);
+    expect(decDate >= range!.min && decDate <= range!.max).toBe(true);
+    expect(mayDate >= range!.min && mayDate <= range!.max).toBe(true);
+  });
+
+  it("supports numeric semesters, full years, and short years", () => {
+    const odd = getAcademicDateRange("1", "2025-2026");
+    expect(odd?.min).toEqual(new Date(2025, 4, 1));
+    expect(odd?.max).toEqual(new Date(2025, 11, 31, 23, 59, 59, 999));
+
+    const even = getAcademicDateRange("2", "25-26");
+    expect(even?.min).toEqual(new Date(2025, 11, 1));
+    expect(even?.max).toEqual(new Date(2026, 5, 30, 23, 59, 59, 999));
+  });
+
+  it("returns null for missing or invalid inputs", () => {
+    expect(getAcademicDateRange(null, "2025-26")).toBeNull();
+    expect(getAcademicDateRange("odd", null)).toBeNull();
+    expect(getAcademicDateRange("odd", "invalid")).toBeNull();
+    expect(getAcademicDateRange("unknown", "2025-26")).toBeNull();
   });
 });
