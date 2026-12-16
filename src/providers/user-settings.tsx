@@ -137,10 +137,14 @@ const loadPrefetchedSettings = (
     if (storedBunk === null && storedTarget === null) return null;
 
     return {
-      bunk_calculator_enabled: storedBunk === "true",
-      target_percentage: storedTarget
-        ? parseInt(storedTarget, 10)
-        : DEFAULT_TARGET_PERCENTAGE,
+      bunk_calculator_enabled: storedBunk !== "false",
+      target_percentage: (() => {
+        if (!storedTarget) return DEFAULT_TARGET_PERCENTAGE;
+        const parsed = parseInt(storedTarget, 10);
+        return Number.isFinite(parsed)
+          ? normalizeTarget(parsed)
+          : DEFAULT_TARGET_PERCENTAGE;
+      })(),
       disabled_courses: (() => {
         if (!storedDisabled || typeof storedDisabled !== "string") return {};
 
@@ -288,6 +292,7 @@ function useUserSettingsState() {
     data: dbSettings,
     isLoading,
     isFetching,
+    isPlaceholderData,
   } = useQuery({
     queryKey: ["userSettings", userId],
     queryFn: async () => {
@@ -365,13 +370,21 @@ function useUserSettingsState() {
       }
     },
     onSuccess: (_, variables) => {
-      // Optimistically update the cache
+      // Optimistically update the cache, preserving defaults when cache was empty
       queryClient.setQueryData(
         ["userSettings", userId],
-        (old: UserSettings | null) => ({
-          ...old,
-          ...variables,
-        }),
+        (old: UserSettings | null | undefined) => {
+          const base = old ??
+            prefetchedSettings ?? {
+              bunk_calculator_enabled: true,
+              target_percentage: DEFAULT_TARGET_PERCENTAGE,
+              disabled_courses: {},
+            };
+          return {
+            ...base,
+            ...variables,
+          };
+        },
       );
     },
     onError: (err) => {
@@ -387,7 +400,13 @@ function useUserSettingsState() {
   const { mutate: executeMutation, isPending: isMutationPending } = mutation;
 
   useEffect(() => {
-    if (!userId || isLoading || isMutationPending || dbSettings === undefined)
+    if (
+      !userId ||
+      isLoading ||
+      isPlaceholderData ||
+      isMutationPending ||
+      dbSettings === undefined
+    )
       return;
 
     try {
@@ -408,18 +427,27 @@ function useUserSettingsState() {
 
       // 3. Sync DB settings to user-scoped localStorage keys.
       //    This powers Stage 2 hydration on the next app load.
-      syncStorageItem(
-        `showBunkCalc_${userId}`,
-        String(dbSettings.bunk_calculator_enabled),
-      );
-      syncStorageItem(
-        `targetPercentage_${userId}`,
-        String(dbSettings.target_percentage),
-      );
-      syncStorageItem(
-        `disabledCourses_${userId}`,
-        JSON.stringify(dbSettings.disabled_courses),
-      );
+      if (typeof dbSettings.bunk_calculator_enabled === "boolean") {
+        syncStorageItem(
+          `showBunkCalc_${userId}`,
+          String(dbSettings.bunk_calculator_enabled),
+        );
+      }
+      if (typeof dbSettings.target_percentage === "number") {
+        syncStorageItem(
+          `targetPercentage_${userId}`,
+          String(dbSettings.target_percentage),
+        );
+      }
+      if (
+        dbSettings.disabled_courses &&
+        typeof dbSettings.disabled_courses === "object"
+      ) {
+        syncStorageItem(
+          `disabledCourses_${userId}`,
+          JSON.stringify(dbSettings.disabled_courses),
+        );
+      }
       syncStorageItem(
         `courseTargets_${userId}`,
         JSON.stringify(dbSettings.course_targets || {}),
@@ -432,6 +460,7 @@ function useUserSettingsState() {
     dbSettings,
     userId,
     isLoading,
+    isPlaceholderData,
     isMutationPending,
     executeMutation,
     prefetchedSettings,

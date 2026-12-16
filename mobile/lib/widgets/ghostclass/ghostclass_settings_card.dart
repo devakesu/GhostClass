@@ -138,23 +138,28 @@ class GhostClassSettingsCard extends StatelessWidget {
                               ),
                             ),
                             if (showToggle)
-                              RotatedBox(
-                                quarterTurns: 1, // Vertical toggle
-                                child: SizedBox(
-                                  width: 32,
-                                  height: 20,
-                                  child: Transform.scale(
-                                    scale: 0.7,
-                                    child: Switch.adaptive(
-                                      value: toggleValue ?? false,
-                                      onChanged: onToggle,
-                                      activeThumbColor: Colors.white,
-                                      activeTrackColor: Colors.white.withValues(
-                                        alpha: 0.3,
+                              IgnorePointer(
+                                child: RotatedBox(
+                                  quarterTurns: 1, // Vertical toggle
+                                  child: SizedBox(
+                                    width: 32,
+                                    height: 20,
+                                    child: Transform.scale(
+                                      scale: 0.7,
+                                      child: Switch.adaptive(
+                                        value: toggleValue ?? false,
+                                        onChanged: onToggle,
+                                        activeThumbColor: Colors.white,
+                                        activeTrackColor: Colors.white
+                                            .withValues(alpha: 0.3),
+                                        inactiveTrackColor: isDark
+                                            ? Colors.white.withValues(
+                                                alpha: 0.05,
+                                              )
+                                            : Colors.black.withValues(
+                                                alpha: 0.1,
+                                              ),
                                       ),
-                                      inactiveTrackColor: isDark
-                                          ? Colors.white.withValues(alpha: 0.05)
-                                          : Colors.black.withValues(alpha: 0.1),
                                     ),
                                   ),
                                 ),
